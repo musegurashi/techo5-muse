@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -22,6 +23,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/firstrun"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	gadget "github.com/HuskerMinion/techo5/echod/internal/feature/muse"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/security"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timezone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/web"
@@ -244,7 +246,8 @@ func (f *Feature) wait(w http.ResponseWriter, r *http.Request) {
 }
 
 // state is what the waiting page polls: whether the press has happened yet, and whether the device is
-// still waiting for it, so the page can say when the wait ended with nobody answering.
+// still waiting for it, so the page can say when the wait ended with nobody answering. A browser that
+// is in also hears where the device stands with Muse, for the pairing panel to follow along.
 //
 // Waiting is this browser's own wait, not anybody's: a page whose wait ran out would otherwise go on
 // saying it was waiting for as long as some other browser was. It is read before whether the browser is
@@ -258,7 +261,12 @@ func (f *Feature) state(w http.ResponseWriter, r *http.Request) {
 	_, in := f.session(r)
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	fmt.Fprintf(w, `{"in":%t,"waiting":%t}`+"\n", in, waiting)
+	st := map[string]any{"in": in, "waiting": waiting}
+	if in {
+		s := gadget.Get().Status()
+		st["muse"], st["muse_phase"] = museWords(s), s.Phase.String()
+	}
+	_ = json.NewEncoder(w).Encode(st)
 }
 
 // save takes the forms. Every write names the setting it changes; nothing here touches keys, runs a
@@ -367,6 +375,8 @@ func (f *Feature) save(w http.ResponseWriter, r *http.Request) {
 		problem = saveUpdateSource(r.PostFormValue("source"))
 	case "brain":
 		problem = saveBrain(r)
+	case "muse-pair", "muse-cancel", "muse-unpair":
+		problem = saveMusePairing(what)
 	case "music":
 		problem = saveMusic(r)
 	case "streaming":
@@ -741,6 +751,7 @@ func (f *Feature) drawTab(ctx context.Context, w http.ResponseWriter, token, tab
 		soundsSection(w, token)
 	case "voice":
 		brainSection(w, token)
+		musePairingSection(w, token)
 		listeningSection(w, token)
 		replyPlayerSection(w, token)
 		fmt.Fprintf(w, `<h3>%s</h3>`, tr("web_page_group_calls"))

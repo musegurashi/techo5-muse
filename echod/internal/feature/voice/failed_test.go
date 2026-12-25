@@ -122,7 +122,7 @@ func TestARequestWithNoPipelineSaysSo(t *testing.T) {
 		t.Fatalf("a turn opened with no pipeline ready: phase %s", w.phase)
 	}
 	want := State{Phase: "idle", Failed: FailedNotReady}
-	if last := lastShown(t, got); last != want {
+	if last := lastShown(t, got); !stateEq(last, want) {
 		t.Errorf("the screen was told %+v, want %+v", last, want)
 	}
 }

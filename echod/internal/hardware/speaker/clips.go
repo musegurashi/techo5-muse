@@ -97,6 +97,13 @@ var (
 	ClipIntercomRing = &Clip{file: "intercom_ring"}
 	// ClipAnnounce is the chime an announcement arrives with (#465).
 	ClipAnnounce = &Clip{file: "announcement", most: shortOwn}
+
+	// ClipThinking's stock is not one of the Home Assistant recordings either: it is a tone
+	// made for this device, two soft notes of a sine (523 Hz, then 784, 240 ms in all,
+	// recorded at a peak of 0.3), kept as a clip so the owner's own recording can stand in
+	// its place like any other. It is the earcon a question being sent makes (tones.go's
+	// ThinkingSound).
+	ClipThinking = &Clip{file: "thinking"}
 )
 
 // limit is the most samples this clip's recording may hold.

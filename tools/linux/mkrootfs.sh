@@ -20,6 +20,8 @@
 #   bin/panelprobe                                                   Go, arm64 (Panel Master, #494)
 #   bin/techo5-aec                                         WebRTC echo canceller helper (C++, build-aec.sh), optional
 #   bin/techo5-librespot                                   Spotify Connect receiver (Rust, build-librespot.sh), optional
+#   bin/techo5-pico                                        the built-in voice's helper (C, build-pico.sh), optional;
+#                                                          its data is in the overlay, usr/share/techo5/pico
 #   bin/techo5-ffmpeg                                      the Show's video decoder (C, build-ffmpeg.sh), optional
 #   bin/techo5-shairport-sync, bin/techo5-nqptp            AirPlay 2's receiver and clock (build-shairport-sync.sh), optional
 #   bin/tailscaled                                         Tailscale's daemon, static arm64 (build-tailscaled.sh), optional
@@ -119,6 +121,28 @@ else
 fi
 $APK --root "$R" $arch info -v | sort > "$R/etc/techo5-packages"
 
+# Muse setup over Bluetooth LE (echod lib/bluez gatt.go): bluetoothd offers an ATT MTU of 517, the
+# Android Muse app writes MTU-3 bytes uncapped, and Android refuses a write over 512, so setup stalls
+# after its Wi-Fi step. 256 is what Meta's own installer sets.
+if [ -f "$R/etc/bluetooth/main.conf" ]; then
+	sed -i 's/^#*[[:space:]]*ExchangeMTU[[:space:]]*=.*/ExchangeMTU = 256/' "$R/etc/bluetooth/main.conf"
+	grep -q '^ExchangeMTU = 256$' "$R/etc/bluetooth/main.conf" || { echo "mkrootfs: bluez's main.conf has no ExchangeMTU line to set" >&2; exit 1; }
+fi
+
+# Reverse service discovery off: with it on, bluetoothd goes and reads the phone's Battery Level
+# during Muse setup; the phone answers only over a bonded link, bonding is refused, and
+# bluetoothd drops the connection itself (seen on the Spot with btmon, 2026-12-24). The fork's
+# other half of this fix is --noplugin=battery in techo5-lib.sh; this one keeps the setting the
+# device was repaired with.
+if [ -f "$R/etc/bluetooth/main.conf" ]; then
+	if grep -q '^#*[[:space:]]*ReverseServiceDiscovery' "$R/etc/bluetooth/main.conf"; then
+		sed -i 's/^#*[[:space:]]*ReverseServiceDiscovery[[:space:]]*=.*/ReverseServiceDiscovery = false/' "$R/etc/bluetooth/main.conf"
+	else
+		sed -i 's/^\[General\]/[General]\nReverseServiceDiscovery = false/' "$R/etc/bluetooth/main.conf"
+	fi
+	grep -q '^ReverseServiceDiscovery = false$' "$R/etc/bluetooth/main.conf" || { echo "mkrootfs: could not set ReverseServiceDiscovery in bluez's main.conf" >&2; exit 1; }
+fi
+
 # avahi and the receivers (AirPlay, Spotify Connect; feature/streaming): these Android kernels give a
 # network socket only to a member of the inet group (3003). avahi drops root for its own user; the
 # receivers run as their own, streaming, which owns nothing else. avahi announces nothing of its own,
@@ -173,7 +197,7 @@ fi
 
 # Our binaries and scripts.
 install -d "$R/usr/local/bin" "$R/usr/local/sbin" "$R/lib" "$R/var/lib/bluetooth" "$R/var/lib/bluealsa" "$R/usr/var/lib/bluealsa"
-for b in techo5 fbprobe audioprobe rebootto btbridge panelprobe techo5-aec techo5-librespot techo5-ffmpeg techo5-ffmpeg64 techo5-gpu techo5-vdec techo5-jpeg tailscaled techo5-shairport-sync techo5-nqptp; do
+for b in techo5 fbprobe audioprobe rebootto btbridge panelprobe techo5-aec techo5-librespot techo5-pico techo5-ffmpeg techo5-ffmpeg64 techo5-gpu techo5-vdec techo5-jpeg tailscaled techo5-shairport-sync techo5-nqptp; do
 	[ -e "$IN/bin/$b" ] && install -m 755 "$IN/bin/$b" "$R/usr/local/bin/$b"
 done
 
@@ -342,6 +366,13 @@ if [ -f "$IN/tools/rootfs-post.sh" ]; then
 	say "rootfs-post.sh"
 	sh "$IN/tools/rootfs-post.sh" "$R"
 fi
+
+# Directories copied from the build host (the overlay, and $R itself when the build tree sits
+# on a shared workspace) can carry the host's directory modes — 2770 on the Muse VM. A rootfs
+# needs world-traversable system directories: with 2770 on /, /etc and /usr, every service that
+# drops to a non-root user (avahi, streaming) fails with Permission denied. Normalize them.
+find "$R" -type d -perm 2770 -exec chmod 755 {} +
+find "$R" -type d -perm /2000 -exec chmod g-s {} +
 
 say "packing"
 rm -f "$OUT"

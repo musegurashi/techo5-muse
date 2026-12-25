@@ -308,6 +308,7 @@ func settingsSummary(c config.Config) string {
 	add("switches: remote_api=%t camera_streaming=%t camera_discovery=%t camera_login_from_ha=%t nearest=%t noise_sensor=%t claps=%t clap_sense=%s clock_hold=%t",
 		c.Remote.On, c.CamStream.On, c.CamStream.Discovery, c.CamStream.LoginFromHA, c.Nearest.Enabled(), c.Microphone.Noise, c.Microphone.Claps, c.Microphone.ClapSense.Label(), c.Screen.ClockHold)
 	add("updates: channel=%q", c.Update.Channel)
+	add("voice assistant: mode=%q", c.Brain.Mode)
 	add("deck: set=%t pages=%d obs=%t obs_password=%t", c.Deck.Set(), len(c.Deck.Pages), c.Deck.OBS.Addr != "", c.Deck.OBS.Password != "")
 	return strings.Join(out, "\n")
 }

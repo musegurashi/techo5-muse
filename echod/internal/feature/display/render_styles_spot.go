@@ -6,13 +6,17 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"log/slog"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
+	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
 
@@ -20,21 +24,50 @@ import (
 // rim stays the status ring - listening, muted, a running timer - except that the Sun style draws the
 // day's light on it while there is nothing else to say there. The alert pill stays at the top.
 
+// spotStyleFont is the two faces the styles are cut from, parsed once: the embedded
+// Noto Sans JP subsets, so a styled clock's words render in Japanese as the classic
+// face's do (drawn.go).
+var spotStyleFont struct {
+	once          sync.Once
+	bold, regular *opentype.Font
+}
+
 type spotFaceKey struct {
 	bold bool
 	size int
 }
 
-// styleFace is a face at size pixels in the screen font at the text size, kept once made; sizes are
+// styleFace is a face at size pixels in the JP subsets at the text size, kept once made; sizes are
 // rounded to a few pixels so a style that fits its words to the circle keeps a handful rather than one
-// per pixel. A new font or text size empties the set (useFont).
+// per pixel.
 func (r *roundRenderer) styleFace(bold bool, size int) font.Face {
+	spotStyleFont.once.Do(func() {
+		spotStyleFont.bold, _ = opentype.Parse(jpBoldTTF)
+		spotStyleFont.regular, _ = opentype.Parse(jpRegularTTF)
+	})
 	px := max(r.atTextSize(size)/2*2, 8)
 	k := spotFaceKey{bold, px}
 	if f, ok := r.styleFaces[k]; ok {
 		return f
 	}
-	f := fontFace(r.font, bold, float64(px))
+	if r.font != "" && r.font != fonts.Go {
+		// A chosen font is the owner's: upstream's face in it.
+		if f := fontFace(r.font, bold, float64(px)); f != nil {
+			return f
+		}
+	}
+	src := spotStyleFont.regular
+	if bold {
+		src = spotStyleFont.bold
+	}
+	if src == nil {
+		return r.small
+	}
+	f, err := opentype.NewFace(src, &opentype.FaceOptions{Size: float64(px), DPI: 72, Hinting: font.HintingFull})
+	if err != nil {
+		slog.Error("making a clock style's face failed", "size", px, "err", err)
+		return r.small
+	}
 	if f == nil {
 		return r.small
 	}

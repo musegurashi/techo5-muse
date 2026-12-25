@@ -168,6 +168,12 @@ func WakeTones() []config.Tone {
 	return []config.Tone{config.ToneHA, config.ToneNone, config.ToneChirp, config.ToneDing, config.ToneRise}
 }
 
+// ThinkingSound is the earcon for a question having been sent and the wait for its answer
+// beginning: the owner's recording, or the stock one (ClipThinking). Two soft notes rising a
+// fifth, a quarter of a second in all and recorded low — an acknowledgement, not an answer,
+// and short enough that an answer arriving on its heels is never talked over.
+func ThinkingSound() []Note { return []Note{ClipThinking.Note()} }
+
 // FailureSound is what a request that could not be served sounds like: the owner's recording, or
 // ToneTrouble.
 func FailureSound() []Note { return ownOr(ClipFailure, ToneTrouble) }

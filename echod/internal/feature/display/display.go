@@ -70,6 +70,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/ambient"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/screen"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/avatar"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/keepawake"
@@ -265,6 +266,10 @@ type Display struct {
 	volFollowed bool
 	// vslider is the volume slider over Now Playing (volume_slider_show.go).
 	vslider volumeSlider
+
+	// avatar is the Muse character's sprite sheets, when a set is installed (render_avatar.go); set
+	// once at Start.
+	avatar *avatar.Set
 
 	// The dashboard page: asked for, when last touched, whether the last frame drew it, whether the
 	// touchscreen was put in follow mode for it, and a finger that started at its left edge.
@@ -855,7 +860,7 @@ func styleCycleEligible(s *scene, boring, answerUp bool) bool {
 // turnShown is whether the turn's picture is the page: nothing drawn before it in render.draw has the
 // screen. Only then does it need its fast frames.
 func turnShown(s scene) bool {
-	return s.eq != nil && !s.callPageUp() && !s.ring.any() && !s.setupAsking && !s.bt.Pairing &&
+	return (s.eq != nil || s.avatar != nil) && !s.callPageUp() && !s.ring.any() && !s.setupAsking && !s.bt.Pairing &&
 		!s.showWifi && !s.showSheet && !s.showCamera && !s.showAlert && !s.showCalendar && !s.showRadar &&
 		!s.showWeather && !s.showDash && !s.showDeck
 }
@@ -3211,6 +3216,7 @@ func (d *Display) Start(context.Context) error {
 		d.glowLevel.Set(float32(d.glowSetting()))
 	}
 	d.logo = newSplash(w, h)
+	d.avatar = loadAvatar()
 	fw, fh := dev.FrameSize()
 	video.Get().UseScreen(video.Screen{W: w, H: h, Rotated: dev.Rotated(), PixFmt: dev.PixFmt()}, fw, fh)
 	video.Get().UseGPU(dev.UsingGPU)
@@ -3587,7 +3593,10 @@ func (d *Display) frame() (next time.Duration) {
 	s.cue, s.phase, s.heard, s.reply, s.turnOver = d.turnScene(s.phase, s.heard, s.reply, s.failed)
 	s.longer = longerOf(view, now)
 	s.said = voice.Spoken(s.reply, now)
-	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
+	if _, turn := avatar.ForPhase(s.phase); turn && avatarOn() {
+		s.avatar = d.avatar
+	}
+	if s.avatar == nil && equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
 		s.eq = eqFor(s.phase, nightNow(now), now)
 		s.eq.wave = waveOn()
 	} else if !s.turnOver {
@@ -4199,6 +4208,9 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	if (s.slideshow != nil || s.slideshowScreensaver != nil) && home.Get().SlideshowTransitioning() {
 		return home.SlideshowFrame
+	}
+	if turnShown(s) && s.avatar != nil {
+		return d.r.av.Until(s.avatar.Manifest, time.Now()) // the character is moving
 	}
 	if turnShown(s) && !(s.phase == "lingering" && s.eq.quiet && faceSettled(s.eq) && turnPackSettled(s.eq, s.failed != "", s.now)) {
 		if every, ok := turnPackEvery(s.eq.style); ok {

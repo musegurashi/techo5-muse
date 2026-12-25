@@ -3,43 +3,42 @@
 package display
 
 import (
-	"bytes"
-	_ "embed"
 	"image"
 	"image/color"
 	"image/draw"
-	"image/png"
-	"log/slog"
 	"math"
 	"time"
 
 	xdraw "golang.org/x/image/draw"
 
+	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
 
-// The TECHO5 mark, drawn while the device comes up: the same picture the bootloader paints, so
-// the screen does not change identity between power-on and the clock, with the signal arcs
-// pulsing outward both ways until Home Assistant is listening.
-//
-//go:embed assets/techo5.png
-var logoPNG []byte
+// The HeyMuse mark, drawn while the device comes up: the name, and over it the Muse character where
+// Muse answers and a set of its pictures is installed, with signal arcs pulsing outward both ways
+// until the device can answer. The name is drawn in the device's own type and the character is the
+// owner's copy (render_avatar.go), so the software carries no picture of either.
 
 const (
-	// logoScale is how much larger than the file the mark is drawn; the file is 330×276.
-	logoScale = 1.25
+	// markHey and markMuse are the name's two halves, set as one word in two colors.
+	markHey, markMuse = "Hey", "Muse"
 
-	// arcCenter is where the signal radiates from, in the file's own pixels: the middle of the
-	// arcs drawn on the mark.
-	arcCenterX, arcCenterY = 164, 105
+	// markAvatarShare is how much of the screen's height the character may take, in hundredths:
+	// what leaves room for the name under it and, on a slow start, the two lines under that.
+	markAvatarShare = 55
 
-	// The pulse: arcs leave the mark at arcFrom pixels from the center and fade out by arcTo,
-	// arcCount of them in flight, one full sweep every arcPeriod.
-	arcFrom   = 100.0
-	arcTo     = 380.0
+	// markGapBase is the room between the character and the name, and arcClearBase how far past
+	// the mark's edge the arcs begin, both in the Show 5's pixels.
+	markGapBase  = 14
+	arcClearBase = 24
+
+	// The pulse: arcs leave the mark and fade out arcReach pixels on, arcCount of them in flight,
+	// one full sweep every arcPeriod.
+	arcReach  = 280.0
 	arcCount  = 3
 	arcPeriod = 2400 * time.Millisecond
 	arcWidth  = 5.0
@@ -144,11 +143,11 @@ type splash struct {
 	k      float64     // how much larger than on a Show the mark is drawn: the arcs grow with it
 }
 
-func newSplash(w, h int) *splash {
-	src, err := png.Decode(bytes.NewReader(logoPNG))
-	if err != nil {
-		slog.Error("decoding the logo failed", "err", err)
-		return nil
+// splashPlace lays the mark out, centered: the name alone, or the character with the name under it.
+func (r *renderer) splashPlace(set *avatar.Set) splash {
+	s := splash{face: r.mark}
+	if set == nil || !avatarOn() {
+		s.face = r.big
 	}
 	scale := splashScale(w)
 	sw := int(float64(src.Bounds().Dx()) * scale)
@@ -162,6 +161,24 @@ func newSplash(w, h int) *splash {
 		cy: float64(at.Y) + arcCenterY*scale,
 		k:  scale / logoScale,
 	}
+	wide := r.width(s.face, markHey+markMuse)
+	s.nameX = (r.w - wide) / 2
+	if s.face == r.big {
+		s.baseline = (r.h + rise) / 2
+		s.cx, s.cy = float64(r.w)/2, float64(s.baseline)-float64(rise)/2
+		s.from = float64(wide)/2 + float64(r.s(arcClearBase))
+		s.below = s.baseline + drop
+		return s
+	}
+	s.set, s.scale = set, set.Scale(r.h*markAvatarShare/100)
+	side := set.Cell * s.scale
+	top := (r.h - side - r.s(markGapBase) - rise) / 2
+	s.at = image.Pt((r.w-side)/2, top)
+	s.baseline = top + side + r.s(markGapBase) + rise
+	s.cx, s.cy = float64(r.w)/2, float64(top)+float64(side)/2
+	s.from = float64(side)/2 + float64(r.s(arcClearBase))
+	s.below = s.baseline + drop
+	return s
 }
 
 // draw paints the splash for the moment t into the elapsed animation.
@@ -172,7 +189,11 @@ func (r *renderer) drawSplash(s *splash, elapsed time.Duration) {
 		return
 	}
 	r.arcs(s, elapsed)
-	draw.Draw(r.dst, s.img.Bounds().Add(s.at), s.img, image.Point{}, draw.Over)
+	if s.set != nil {
+		s.set.Draw(r.dst, s.at, s.scale, avatar.Idle, r.av.Frame(s.set.Manifest, avatar.Idle, now))
+	}
+	r.text(s.face, markHey, s.nameX, s.baseline, cream)
+	r.text(s.face, markMuse, s.nameX+r.width(s.face, markHey), s.baseline, teal)
 	if elapsed >= waitingAfter {
 		r.splashWaiting(s)
 	}
@@ -192,8 +213,12 @@ func (r *renderer) drawSplash(s *splash, elapsed time.Duration) {
 // than saying nothing.
 func (r *renderer) splashWaiting(s *splash) {
 	// The path is Home Assistant's own menu, which follows Home Assistant's language, not the screen's.
-	const where = "Settings > Devices & services > ESPHome"
+	where := "Settings > Devices & services > ESPHome"
 	what := tr("ui_waiting_for_home_assistant")
+	if config.Get().Brain.Mode == config.BrainMuse {
+		// Where Muse answers there is no Home Assistant to wait for.
+		what, where = "Waiting for Muse", "Pair it in the Muse app if this stays"
+	}
 	// Below the mark, which reaches within about seventy pixels of the bottom on this panel: the two
 	// lines go in what is left rather than over the wordmark. If a panel ever leaves less room than
 	// they need, they sit on the bottom edge instead of climbing onto the mark.
@@ -208,7 +233,7 @@ func (r *renderer) splashWaiting(s *splash) {
 
 // arcs draws arcCount rings expanding from the mark to both sides, each fading as it travels.
 // Only the band the arcs can reach is scanned, and only pixels near a ring are touched.
-func (r *renderer) arcs(s *splash, elapsed time.Duration) {
+func (r *renderer) arcs(s splash, elapsed time.Duration) {
 	phase := math.Mod(elapsed.Seconds()/arcPeriod.Seconds(), 1)
 	var radii [arcCount]float64
 	var fades [arcCount]float64

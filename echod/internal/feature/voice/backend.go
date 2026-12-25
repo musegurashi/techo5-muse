@@ -7,9 +7,9 @@ import (
 )
 
 // backend is what a turn runs against: Home Assistant's Assist pipeline over the ESPHome connection,
-// or the device's own direct pipeline (direct.go). Either reports back through the conversation's
-// events - heard, reply text, reply audio, run end, error - so everything else about a turn, the
-// listening, the ducking, the ring and the screen, is the same whichever answers it.
+// the device's own direct pipeline (direct.go), or Muse (muse.go). Each reports back through the
+// conversation's events - heard, reply text, reply audio, run end, error - so everything else about
+// a turn, the listening, the ducking, the ring and the screen, is the same whichever answers it.
 //
 // Its methods are called in order from the conversation's send queue, one at a time.
 type backend interface {
@@ -26,6 +26,9 @@ type backend interface {
 	// Name is for the log.
 	Name() string
 }
+
+// excuser is a backend that can say why it is not ready, in words for the room.
+type excuser interface{ Excuse() string }
 
 // ha is Home Assistant's pipeline. watch opens a run at the wake word stage instead (hawake.go), and
 // ready stands in for the satellite's subscription where a test has none, as start does for the
@@ -97,7 +100,7 @@ func (h ha) ReplyFinished(ok bool) error {
 }
 
 // backendFor is which one a new turn runs against: the direct pipeline when it is chosen and set up,
-// Home Assistant otherwise.
+// Muse when it is chosen, Home Assistant otherwise.
 func (c *conversation) backendFor(slot int) backend {
 	// A slot chosen for realtime voice is answered by it, whatever the brain: not ready (not set up, or
 	// the day's minutes used), the turn says so rather than going to another assistant unasked.
@@ -106,6 +109,9 @@ func (c *conversation) backendFor(slot int) backend {
 	}
 	if config.Get().Brain.Direct() {
 		return c.direct
+	}
+	if config.Get().Brain.Mode == config.BrainMuse {
+		return c.muse
 	}
 	return c.ha
 }

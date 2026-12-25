@@ -500,7 +500,16 @@ type sheetFaces struct {
 // chosen on (facesFor keeps those), or a renderer's own for another. Not cached: a renderer builds its
 // own once per font.
 func sheetFacesAt(k fontKey, s func(int) int) sheetFaces {
-	f := func(bold bool, size int) font.Face { return k.face(bold, float64(s(size))) }
+	f := func(bold bool, size int) font.Face {
+		if k.name != fonts.Go {
+			return k.face(bold, float64(s(size)))
+		}
+		px := float64(s(size))
+		if k.size > 0 {
+			px *= float64(k.size) / 100
+		}
+		return jpFaceAt(bold, int(px))
+	}
 	return sheetFaces{
 		header: f(true, 36), label: f(false, 29), labelBold: f(true, 29), sub: f(false, 21),
 		value: f(false, 25), nav: f(false, 24), navBold: f(true, 24), button: f(true, 23),

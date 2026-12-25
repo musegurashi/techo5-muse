@@ -20,7 +20,7 @@ func TestTheSetupHoldOpensThePageAndThenLetsABrowserIn(t *testing.T) {
 		t.Fatalf("while the device waits, the poll says %s", got)
 	}
 	f.button(hold) // the page is open now: the same gesture is the press
-	if got := state(f, c); got != `{"in":true,"waiting":false}` {
+	if got := state(f, c); got != `{"in":true,"muse":"Not paired.","muse_phase":"unpaired","waiting":false}` {
 		t.Errorf("after the setup hold, the poll says %s", got)
 	}
 	if !f.On() {

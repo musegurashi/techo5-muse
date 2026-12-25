@@ -222,7 +222,7 @@ if [ -n "${PREBUILT_DAEMON:-}" ]; then
 	# Only what CI built from this release's own tag (spot-vX.Y.Z for BUILD_TAGS=spot): anything else
 	# carries another version, and Home Assistant would offer the update forever after it installed.
 	tag=${BUILD_TAGS:+$BUILD_TAGS-}$VERSION
-	gh attestation verify "$PREBUILT_DAEMON" --repo HuskerMinion/techo5 --source-ref "refs/tags/$tag" >/dev/null \
+	gh attestation verify "$PREBUILT_DAEMON" --repo wobsoriano/hey-muse --source-ref "refs/tags/$tag" >/dev/null \
 		|| { echo "$PREBUILT_DAEMON is not attested as built by CI from tag $tag" >&2; exit 1; }
 	cp "$PREBUILT_DAEMON" "$ROOT/bin/echod-arm"
 else
@@ -255,6 +255,8 @@ for c in fbprobe audioprobe rebootto btbridge; do cp "$ROOT/bin/$c-arm" "$STAGE/
 cp "$ROOT/bin/panelprobe-arm64" "$STAGE/bin/panelprobe"
 # The WebRTC echo canceller helper is C++ built separately (tools/linux/build-aec.sh in WSL); ship it when it is there.
 [ -e "$ROOT/bin/techo5-aec-arm" ] && cp "$ROOT/bin/techo5-aec-arm" "$STAGE/bin/techo5-aec"
+# The built-in voice (SVOX Pico, C) is built separately as well (tools/linux/build-pico.sh, anywhere zig runs).
+[ -e "$ROOT/bin/techo5-pico-arm" ] && cp "$ROOT/bin/techo5-pico-arm" "$STAGE/bin/techo5-pico"
 # The Spotify Connect receiver (librespot, Rust) is built separately too (tools/linux/build-librespot.sh in WSL).
 [ -e "$ROOT/bin/techo5-librespot-arm" ] && cp "$ROOT/bin/techo5-librespot-arm" "$STAGE/bin/techo5-librespot"
 # AirPlay 2's receiver and nqptp, the clock it needs (tools/linux/build-shairport-sync.sh, Linux or WSL): in
@@ -432,6 +434,21 @@ if [ -d "$INPUTS/models" ]; then
 	for m in "$INPUTS"/models/*.tflite; do
 		[ "$(basename "$m")" = terminator.tflite ] && continue
 		cmp -s "$m" "$STAGE/overlay/usr/share/techo5/models/$(basename "$m")" || { echo "model copy differs: $m" >&2; exit 1; }
+	done
+fi
+# The fork's own wake word, "Hey Muse" (tools/wake), goes in beside them whatever inputs there are.
+mkdir -p "$STAGE/overlay/usr/share/techo5/models"
+for m in "$ROOT"/tools/wake/*.tflite "$ROOT"/tools/wake/*.json; do
+	cp "$m" "$STAGE/overlay/usr/share/techo5/models/"
+	cmp -s "$m" "$STAGE/overlay/usr/share/techo5/models/$(basename "$m")" || { echo "model copy differs: $m" >&2; exit 1; }
+done
+# The built-in voice's data goes with its helper, where the daemon looks for it (lib/speech), and
+# after the line endings for the same reason: it is binary.
+if [ -e "$STAGE/bin/techo5-pico" ]; then
+	mkdir -p "$STAGE/overlay/usr/share/techo5/pico"
+	cp "$ROOT"/tools/pico/voice/*.bin "$STAGE/overlay/usr/share/techo5/pico/"
+	for m in "$ROOT"/tools/pico/voice/*.bin; do
+		cmp -s "$m" "$STAGE/overlay/usr/share/techo5/pico/$(basename "$m")" || { echo "voice data copy differs: $m" >&2; exit 1; }
 	done
 fi
 

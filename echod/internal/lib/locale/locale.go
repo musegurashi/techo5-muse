@@ -1,6 +1,6 @@
 // Package locale writes the dates and weather words the screen shows in the screen's language: the
 // clock's day and date, the forecast's day names, what the sky is doing, and the time as the words
-// clock style says it (clock.go). Eight languages, the ones the screen's Language setting offers;
+// clock style says it (clock.go). Nine languages, the ones the screen's Language setting offers;
 // anything else, empty included, is English.
 //
 // Only those words. The rest of the screen's own text - its settings, its buttons - is English.
@@ -334,11 +334,11 @@ func ShortMonthYear(t time.Time, lang string) string {
 }
 
 // LongDate is the clock's date: "Monday, January 2", "Montag, 2. Januar", "Lunes, 2 de enero",
-// "Lundi 2 janvier", "Lunedì 2 gennaio", "Maandag 2 januari", "Понедельник, 2 января",
+// "Lundi 2 janvier", "Lunedì 2 gennaio", "Maandag 2 januari", "Понедельник, 2 января", "1月2日 金曜日",
 // "Segunda-feira, 2 de janeiro".
 func LongDate(t time.Time, lang string) string {
 	if lang == "ja" {
-		return t.Format("1月2日") + "（" + langs["ja"].days[t.Weekday()] + "）"
+		return langs["ja"].months[t.Month()-1] + day(t) + "日 " + langs["ja"].days[t.Weekday()]
 	}
 	w, ok := langs[lang]
 	if !ok {
@@ -358,11 +358,9 @@ func LongDate(t time.Time, lang string) string {
 	return up(d) + " " + day(t) + " " + m
 }
 
-// ShortDate is the date where there is less room: "Mon, Jan 2", "Mo., 2. Jan.", "Lun, 2 ene".
+// ShortDate is the date where there is less room: "Mon, Jan 2", "Mo., 2. Jan.", "Lun, 2 ene",
+// "1月2日（金）".
 func ShortDate(t time.Time, lang string) string {
-	if lang == "ja" {
-		return t.Format("1/2") + "（" + langs["ja"].shortDays[t.Weekday()] + "）"
-	}
 	w, ok := langs[lang]
 	if !ok {
 		return t.Format("Mon, Jan 2")
@@ -373,6 +371,8 @@ func ShortDate(t time.Time, lang string) string {
 		return up(d) + "., " + day(t) + ". " + m
 	case "ca", "ca-valencia", "es", "gl", "pl", "pt", "ro", "ru", "tr":
 		return up(d) + ", " + day(t) + " " + m
+	case "ja":
+		return m + day(t) + "日（" + d + "）"
 	}
 	return up(d) + " " + day(t) + " " + m
 }
@@ -393,7 +393,7 @@ func ShortWeekday(t time.Time, lang string) string {
 	return t.Format("Mon")
 }
 
-// MonthDay is the date without the day's name: "January 2", "2. Januar", "2 de enero".
+// MonthDay is the date without the day's name: "January 2", "2. Januar", "2 de enero", "1月2日".
 func MonthDay(t time.Time, lang string) string {
 	if lang == "ja" {
 		return t.Format("1月2日")

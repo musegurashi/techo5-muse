@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -211,6 +212,10 @@ func idleTurn(t *testing.T) *conversation {
 }
 
 // shownStates records what the screen is told until the test ends.
+// stateEq is State equality for the tests: a State carries slices now (a reply's
+// pictures), so it is no longer comparable with !=.
+func stateEq(a, b State) bool { return reflect.DeepEqual(a, b) }
+
 func shownStates(t *testing.T) *[]State {
 	t.Helper()
 	var got []State
@@ -230,7 +235,7 @@ func TestAnAnnouncementThatAsksIsOnTheScreen(t *testing.T) {
 	next(t, c, evStart) // the answer's turn opens after it; not handled here
 
 	want := State{Phase: "replying", Reply: "Ich habe drei Rechnungen gefunden."}
-	if len(*got) == 0 || (*got)[0] != want {
+	if len(*got) == 0 || !stateEq((*got)[0], want) {
 		t.Fatalf("the screen was told %v, want %v first", *got, want)
 	}
 }

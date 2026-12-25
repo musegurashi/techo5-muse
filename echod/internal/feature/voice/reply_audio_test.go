@@ -118,7 +118,7 @@ func TestFetchedReplyEmitsReplyingThenAudio(t *testing.T) {
 				{Phase: "replying", Reply: "It's noon.", Audio: true},
 			}
 			after := replyingOnly(*got)
-			if len(after) != len(want) || after[0] != want[0] || after[1] != want[1] {
+			if len(after) != len(want) || !stateEq(after[0], want[0]) || !stateEq(after[1], want[1]) {
 				t.Fatalf("replying states = %+v, want %+v", after, want)
 			}
 			last := (*got)[len(*got)-1]
@@ -157,7 +157,7 @@ func TestStreamedReplyEmitsReplyingThenAudio(t *testing.T) {
 		{Phase: "replying", Reply: "It's noon.", Audio: true},
 	}
 	after := replyingOnly(*got)
-	if len(after) != len(want) || after[0] != want[0] || after[1] != want[1] {
+	if len(after) != len(want) || !stateEq(after[0], want[0]) || !stateEq(after[1], want[1]) {
 		t.Fatalf("replying states = %+v, want %+v", after, want)
 	}
 	last := (*got)[len(*got)-1]
@@ -265,7 +265,7 @@ func TestAnnouncedQuestionEmitsReplyingThenAudio(t *testing.T) {
 			{Phase: "replying", Reply: "Shall I turn off the lights?", Audio: true},
 		}
 		after := replyingOnly(*got)
-		if len(after) != len(want) || after[0] != want[0] || after[1] != want[1] {
+		if len(after) != len(want) || !stateEq(after[0], want[0]) || !stateEq(after[1], want[1]) {
 			t.Fatalf("replying states = %+v, want %+v", after, want)
 		}
 	})
@@ -298,7 +298,7 @@ func TestAnnouncedQuestionEmitsReplyingThenAudio(t *testing.T) {
 			{Phase: "replying", Reply: "Ready to go?", Audio: true},
 		}
 		after := replyingOnly(*got)
-		if len(after) != len(want) || after[0] != want[0] || after[1] != want[1] {
+		if len(after) != len(want) || !stateEq(after[0], want[0]) || !stateEq(after[1], want[1]) {
 			t.Fatalf("replying states = %+v, want %+v", after, want)
 		}
 	})

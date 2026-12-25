@@ -7,10 +7,11 @@ import (
 )
 
 // Brain is where a turn's speech and answer come from when they do not come from Home Assistant: the
-// direct pipeline (feature/voice/direct.go). Speech to text and text to speech are Wyoming servers
-// (faster-whisper and Piper, as Home Assistant itself uses), and the answer is a chat model behind an
-// OpenAI-style endpoint (llama.cpp's server, Ollama, and so on), which acts through the device's own
-// abilities as tools. Empty Mode is Home Assistant's Assist pipeline, as always.
+// direct pipeline (feature/voice/direct.go), or Meta's Muse (feature/voice/muse.go). For the direct
+// pipeline, speech to text and text to speech are Wyoming servers (faster-whisper and Piper, as Home
+// Assistant itself uses), and the answer is a chat model behind an OpenAI-style endpoint (llama.cpp's
+// server, Ollama, and so on), which acts through the device's own abilities as tools. Empty Mode is
+// Home Assistant's Assist pipeline, as always.
 type Brain struct {
 	Mode BrainMode `json:"mode,omitempty"`
 
@@ -50,6 +51,9 @@ type Brain struct {
 	// ReplyPlayer is a Home Assistant media_player entity id that the assistant's spoken replies play
 	// on instead of this device's speaker. Empty is this device's own speaker.
 	ReplyPlayer string `json:"reply_player,omitempty"`
+	// Muse is what answering through Muse needs. The pairing itself is not here: it lives in the Muse
+	// feature's own file, which is never shown and never bundled.
+	Muse Muse `json:"muse"`
 }
 
 // RepliesElsewhere is whether the assistant's replies are to play on another media player rather than
@@ -75,11 +79,40 @@ func ValidReplyPlayer(s string) (string, bool) {
 	return s, true
 }
 
+// Muse is Meta's Muse answering the turn, and what says its answer, since Muse returns text: an
+// OpenAI-style speech endpoint, or the device's own voice.
+type Muse struct {
+	// SDKToken is the developer's token from gadgets.muse.ai, which pairing hands to the Muse app and
+	// the device reports to Muse once. It is a secret, never shown again once saved.
+	SDKToken string `json:"sdk_token,omitempty"`
+	// ChatSessionID names the Muse side chat this device's turns join, so spoken turns stay out
+	// of the main chat. Empty means the main chat. Local patch; not on the setup page.
+	ChatSessionID string `json:"chat_session_id,omitempty"`
+	// FillerPhrases are the short answers the device says while a longer one is being made
+	// (feature/voice's filler), in the order they are wanted. Empty is the built-in pair.
+	// Local patch; not on the setup page.
+	FillerPhrases []string `json:"filler_phrases,omitempty"`
+	Speech        Speech   `json:"speech"`
+}
+
+// Speech is what voices Muse's answers (lib/speech). Empty Base, Model and Voice are the library's
+// defaults. Key is a secret, never shown again once saved; without one the device's own voice speaks.
+type Speech struct {
+	Base  string `json:"base,omitempty"`
+	Model string `json:"model,omitempty"`
+	// Voice is one of the endpoint's by name, or "builtin" for the device's own (speech.Voice).
+	Voice string `json:"voice,omitempty"`
+	// Style is how to say it, in words, for a model that takes instructions.
+	Style string `json:"style,omitempty"`
+	Key   string `json:"key,omitempty"`
+}
+
 type BrainMode string
 
 const (
 	BrainHomeAssistant BrainMode = ""
 	BrainDirect        BrainMode = "direct"
+	BrainMuse          BrainMode = "muse"
 )
 
 // Direct is whether turns go to the direct pipeline, and it is set up enough to run one.
@@ -87,16 +120,21 @@ func (b Brain) Direct() bool {
 	return b.Mode == BrainDirect && b.STT != "" && b.TTS != "" && b.LLM != ""
 }
 
+// Standalone is whether the device answers turns itself, with no Home Assistant pipeline needed: the
+// direct pipeline when it is set up, or Muse.
+func (b Brain) Standalone() bool {
+	return b.Direct() || b.Mode == BrainMuse
+}
+
 type BrainWriter struct{ st *Store }
 
-// Set replaces everything but the key, which only SetKey changes: a form that shows the key as
-// "set" and posts nothing for it must not clear it.
+// Set replaces everything but the secrets, which only their own setters change: a form that shows a
+// key as "set" and posts nothing for it must not clear it.
 func (w BrainWriter) Set(b Brain) error {
 	return w.st.Update(func(c *Config) {
-		key, player := c.Brain.Key, c.Brain.ReplyPlayer
+		key, player, sdk, speech := c.Brain.Key, c.Brain.ReplyPlayer, c.Brain.Muse.SDKToken, c.Brain.Muse.Speech.Key
 		c.Brain = b
-		c.Brain.Key = key
-		c.Brain.ReplyPlayer = player
+		c.Brain.Key, c.Brain.ReplyPlayer, c.Brain.Muse.SDKToken, c.Brain.Muse.Speech.Key = key, player, sdk, speech
 	})
 }
 
@@ -140,4 +178,17 @@ func (b Brain) NewsSources() ([]NewsSource, error) {
 		out = append(out, NewsSource{Name: strings.Join(f[:len(f)-1], " "), Feed: feed})
 	}
 	return out, nil
+}
+
+func (w BrainWriter) SetSDKToken(token string) error {
+	return w.st.Update(func(c *Config) { c.Brain.Muse.SDKToken = token })
+}
+
+func (w BrainWriter) SetSpeechKey(key string) error {
+	return w.st.Update(func(c *Config) { c.Brain.Muse.Speech.Key = key })
+}
+
+// SetSpeechVoice is SetVoice for Muse's speech: the voice alone, from the screen.
+func (w BrainWriter) SetSpeechVoice(voice string) error {
+	return w.st.Update(func(c *Config) { c.Brain.Muse.Speech.Voice = voice })
 }

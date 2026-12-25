@@ -64,6 +64,11 @@ func capHeight(face font.Face) int {
 
 // styledClock is the home screen in a clock style other than the classic one.
 func (r *renderer) styledClock(s scene, style string) {
+	if style == styleUsage {
+		r.usageStyle(s)
+		r.alertBadge(s)
+		return
+	}
 	timers := timersAtFoot(s)
 	// The next-up card, in place of the glance strip, unless the style lists the events itself or the clock
 	// is in a bottom corner where the card would be.

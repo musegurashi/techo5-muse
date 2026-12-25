@@ -57,12 +57,15 @@ func (r *roundRenderer) clockWeather(w home.Weather, baseline int) {
 		return
 	}
 	const u, gap = 15.0, 12
-	tw := r.width(r.body, line)
+	// The icon and the words are centered as one group, by the words' ink rather
+	// than their advance (render_spot.go's inkSpan): the group's left is the icon,
+	// its right the last glyph's ink.
+	_, inkHi := inkSpan(r.body, line)
 	icon := 0
 	if conditionWords(w.Condition) != "" {
 		icon = int(2*u) + gap
 	}
-	left := center - (tw+icon)/2
+	left := center - (icon+inkHi.Round())/2
 	if icon > 0 {
 		r.weatherIcon(w.Condition, float64(left)+u, float64(baseline)-9, u)
 		r.over.note(image.Rect(left, baseline-9-int(u), left+int(2*u), baseline-9+int(u)))

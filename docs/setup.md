@@ -3078,6 +3078,11 @@ iPhone, turn the ringer switch on and the volume up, or the browser plays nothin
 settings sharing neither carry it nor change it, and the diagnostics download only says whether it is on. After a restart it comes
 back as you left it.
 
+The voice answers come from Home Assistant's Assist pipeline unless you choose otherwise on the
+setup page (Sound & Voice, **Voice assistant**). The other choices are speech and chat servers of
+your own, reached directly, and Muse. [Muse](muse.md) has a page of its own, because it sends what
+you say to Meta.
+
 ## 8. Settings lock
 
 A **settings lock** (Show and Spot, off by default) is a PIN the device asks for before its settings
@@ -3815,6 +3820,7 @@ Bluetooth is Android's. The Skylight and the Echo Dot 4th gen have not been trie
 - [A dashboard for your devices](ha-dashboard.md): controls and health sensors for every device in
   Home Assistant, and a script that stops them all.
 - [Phone calls](phone.md) through your own SIP provider.
+- [Muse](muse.md) as the voice assistant, in place of Home Assistant's.
 - [Actions](actions.md): everything Home Assistant can ask the device to do, with examples.
 
 ### The buttons in Home Assistant

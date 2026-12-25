@@ -19,6 +19,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/feedback"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/light"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	gadget "github.com/HuskerMinion/techo5/echod/internal/feature/muse"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/recording"
@@ -30,6 +31,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/lib/agc"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/endpoint"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/speech"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/triggers"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
@@ -141,6 +143,11 @@ type event struct {
 	// taken, on an evStreamAudio, is counted on once the reply's errand has the chunk (stream.chunk), or
 	// once it is dropped on the way there (dropped).
 	taken *atomic.Int64
+	// images and captions are a reply's pictures and the words that go with each
+	// (images.go), on an evReplyText: the screen's to fetch and stand up, never the
+	// voice's to say.
+	images   []string
+	captions []string
 
 	// reply is which reply an evPlaying or evCutOff is about (reply.id). One from a reply that was
 	// stopped, or from anything that is not a reply, must not take the turn's deadline away or end
@@ -213,12 +220,13 @@ type conversation struct {
 
 	vs *esphome.VoiceSatellite
 
-	// ha and direct are the two backends a turn can run against, and be the one the open turn is
+	// ha, direct and muse are the backends a turn can run against, and be the one the open turn is
 	// running against (backend.go). be is chosen as a turn opens and is only the loop's to change.
 	ha     ha
 	direct *direct
 	// realtime answers a slot chosen for realtime voice (realtime.go).
 	realtime *rtBackend
+	muse     *viaMuse
 	be       backend
 
 	source  *mic.Source
@@ -589,6 +597,8 @@ func newConversation(vs *esphome.VoiceSatellite) *conversation {
 	c.ha = ha{vs: vs, watch: c.startWatch, startWake: c.startWithWake, send: c.sendChannels}
 	c.direct = newDirect(c.postSure)
 	c.realtime = newRealtime(c.postSure)
+	c.muse = newViaMuse(gadget.Get(), museVoice, speakMuse, c.postSure)
+	c.muse.cache = defaultReplyCache
 	c.be = c.ha
 
 	vs.OnPipelineEvent = c.pipeline
@@ -1056,6 +1066,8 @@ func (c *conversation) turnEvent(e event) {
 		c.log.Replied(shown)
 		c.turn.Replying(shown)
 		c.shown.Reply = shown
+		c.shown.Images = e.images
+		c.shown.Captions = e.captions
 		replyArrived(time.Now(), e.spoken)
 		Changed.Emit(c.shown)
 		if c.phase == phaseListening {
@@ -1531,7 +1543,9 @@ func (c *conversation) start(n nextTurn) (started bool) {
 			why = FailedNotReady
 		}
 		c.refuses(n, why)
-		c.trouble()
+		if e, ok := c.be.(excuser); !ok || !c.excuse(e.Excuse()) {
+			c.trouble()
+		}
 		return false
 	}
 
@@ -1965,6 +1979,11 @@ func deviceEnds(be backend, followUp bool) bool {
 func (c *conversation) think() {
 	c.clearHeldChime()
 	c.stopStreaming(true)
+	if c.phase == phaseListening {
+		// The question has been sent and the wait begins: the earcon says so, once, on
+		// the way in (earcon.go). A think arrived at from anywhere else is no new wait.
+		thinkingEarcon()
+	}
 	c.enter(phaseThinking)
 	c.arm(wakeword.MaxThink(c.slot))
 	if !config.Quiet() {
@@ -2464,6 +2483,44 @@ func (c *conversation) activeWords() []string {
 	return c.vs.ActiveWakeWords
 }
 
+// excusing is set while an excuse is being said, so that asking again does not stack another on it.
+var excusing atomic.Bool
+
+// excuse says why a turn could not start, in the device's own voice, which needs no connection, and
+// reports whether it will: not in quiet hours, where a failure waits for morning as its tone does, and
+// not on an image with no voice of its own. Then the tone is what there is.
+func (c *conversation) excuse(text string) bool {
+	voice := speech.Installed()
+	if text == "" || config.Quiet() || !voice.Available() {
+		return false
+	}
+	if !excusing.CompareAndSwap(false, true) {
+		return true
+	}
+	safe.Go("excuse", func() {
+		defer excusing.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var samples []int16
+		err := voice.Speak(ctx, text, func(s []int16) error {
+			samples = append(samples, s...)
+			return nil
+		})
+		if err != nil || len(samples) == 0 {
+			slog.Warn("saying why the turn did not start failed", "err", err)
+			c.trouble()
+			return
+		}
+		claim := c.sound.ClaimSpeech("excuse", func(context.Context, *speaker.Player) error {
+			c.speaker.PlayVoice(samples)
+			c.speaker.PlayVoice(make([]int16, speaker.VoiceRate*media.Tail/1000))
+			return nil
+		})
+		<-claim.Done()
+	})
+	return true
+}
+
 // phraseFor is what Home Assistant expects a turn to report for one of its wake word slots: the
 // spoken phrase, not the model's id. Which pipeline runs is resolved by comparing that phrase against
 // each slot's select, so a turn from slot n has to report slot n's own phrase.
@@ -2717,6 +2774,10 @@ func (c *conversation) stopStreaming(answered bool) {
 // again: a run Home Assistant's engine heard the word in. Not one it confirmed (#477): what was said while
 // it was asked went to its wake word stage, not to speech-to-text, so the history is sent after all.
 func hadAudio(n nextTurn) bool { return n.continued && !n.confirmed }
+
+// followUpSettle is how long after its own answer the device waits before it sends the microphone in a
+// follow-up nobody chimes for: the room's echo of the last word, which nobody answers inside of.
+const followUpSettle = 250 * time.Millisecond
 
 // stream sends microphone frames until it is told to stop. chimed is when the wake sound played, for a
 // turn whose wake word chimed as it was heard (#727), zero for one that chimed as it opened.
@@ -3431,7 +3492,8 @@ func activeWakeWords(models []wake.Model, slots int) []string {
 
 // pageAsked is whether what was heard puts something on the screen that the answer should be left on
 // rather than covered by listening again: the clock asked back ("go home"), a camera, or - where the
-// screen opens the forecast on the words, which it does for Home Assistant's answers - the weather.
+// screen opens the forecast on the words, which it does for Home Assistant's and Muse's answers, since
+// neither puts it up itself - the weather.
 func pageAsked(heard string) bool {
 	lang := config.Get().Screen.Language
 	if triggers.AboutGoingHome(heard, lang) || triggers.AboutCamera(heard, lang) {

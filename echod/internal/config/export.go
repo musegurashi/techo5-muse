@@ -281,6 +281,8 @@ func jsonName(f reflect.StructField) string {
 // ClearSecrets empties every secret in c.
 func ClearSecrets(c *Config) {
 	c.Brain.Key = ""
+	c.Brain.Muse.SDKToken = ""
+	c.Brain.Muse.Speech.Key = ""
 	c.Dashboard.Key = ""
 	c.MusicAssistant.Token = ""
 	c.Home.HouseWord = ""
@@ -327,6 +329,7 @@ func KeepSecrets(c *Config, from Config) (reenter []string) {
 		}
 	}
 	keep(&c.Brain.Key, from.Brain.Key, c.Brain.LLM == from.Brain.LLM, "the assistant's key")
+	keep(&c.Brain.Muse.Speech.Key, from.Brain.Muse.Speech.Key, c.Brain.Muse.Speech.Base == from.Brain.Muse.Speech.Base, "Muse's speech key")
 	keep(&c.Dashboard.Key, from.Dashboard.Key, c.Dashboard.Server == from.Dashboard.Server, "the dashboard server's key")
 	keep(&c.MusicAssistant.Token, from.MusicAssistant.Token, c.MusicAssistant.URL == from.MusicAssistant.URL, "Music Assistant's token")
 	keep(&c.Home.Immich.Key, from.Home.Immich.Key, c.Home.Immich.Server == from.Home.Immich.Server, "Immich's key")
@@ -347,6 +350,8 @@ func KeepSecrets(c *Config, from Config) (reenter []string) {
 	}
 
 	// These have no server of their own to follow: the device's own, kept whole.
+	// The Muse SDK token is this device's pairing with the owner's Muse account alike.
+	c.Brain.Muse.SDKToken = from.Brain.Muse.SDKToken
 	c.Home.HouseWord = from.Home.HouseWord
 	c.Security.LockPIN = from.Security.LockPIN
 	c.Security.BabyKey = from.Security.BabyKey

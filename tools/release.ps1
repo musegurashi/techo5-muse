@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   The daemon's built-in updater fetches
-  https://github.com/HuskerMinion/techo5/releases/latest/download/manifest.json (stable) and
+  https://github.com/wobsoriano/hey-muse/releases/latest/download/manifest.json (stable) and
   installs the binary it names. This script produces both files and publishes them with gh.
 
 .EXAMPLE
@@ -685,7 +685,7 @@ if ($ThinkSmartLk2nd) {
 }
 if ($ThinkSmartLk2ndSource -and -not $ThinkSmartLk2nd) { throw "-ThinkSmartLk2ndSource goes with -ThinkSmartLk2nd" }
 if (-not $SignKey -or -not (Test-Path $SignKey)) { throw "no release signing key: set TECHO5_SIGN_KEY or pass -SignKey" }
-$repo = 'HuskerMinion/techo5'
+$repo = 'wobsoriano/hey-muse'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 # The add-on catalog is signed and published at the end, once the release is up (below). Its checks run
 # here first as a dry run, so a techo5-addons checkout that is missing or not at its origin/main, or a

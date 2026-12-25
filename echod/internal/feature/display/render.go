@@ -32,6 +32,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/video"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/avatar"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/rainbow"
@@ -53,11 +54,12 @@ type scene struct {
 	listening bool // the room is being listened to in a browser (feature/babymon)
 
 	now        time.Time
-	phase      string     // idle, listening, thinking, replying, lingering
-	eq         *eqView    // a turn's bars, when turns are drawn as the equalizer
-	cue        string     // a turn's phase, when turns are a cue over the page and phase is idle (turn_cue.go)
-	turnOver   bool       // a page-replacing turn screen drawn over an add-on's page opened during this turn (turn_cue.go)
-	longer     longerView // longer listening under way, its sign (turn_longer.go)
+	phase      string      // idle, listening, thinking, replying, lingering
+	eq         *eqView     // a turn's bars, when turns are drawn as the equalizer
+	avatar     *avatar.Set // the Muse character, when a turn is drawn with it (render_avatar.go)
+	cue        string      // a turn's phase, when turns are a cue over the page and phase is idle (turn_cue.go)
+	turnOver   bool        // a page-replacing turn screen drawn over an add-on's page opened during this turn (turn_cue.go)
+	longer     longerView  // longer listening under way, its sign (turn_longer.go)
 	heard      string
 	reply      string
 	failed     string  // why the request failed, while its line lingers in the answer's place (turn_failed.go)
@@ -548,6 +550,8 @@ type renderer struct {
 	// over it, and customKept that it is still there for this frame to draw on (customScreen.keeps).
 	customAlone string
 	customKept  bool
+	// av is where the Muse character is in its animation (render_avatar.go).
+	av avatar.Playhead
 
 	// weatherAt is where the home screen's weather was drawn in the frame last drawn, for a tap there
 	// to open the forecast; empty when it was not drawn. Written while drawing, read by the touch
@@ -637,6 +641,7 @@ type renderer struct {
 	clock font.Face // the big time
 	big   font.Face // a large reading, like today's temperature
 	ampm  font.Face
+	mark  font.Face // the name on the splash, under the character
 	title font.Face // "Listening…"
 	body  font.Face // transcript and reply
 	small font.Face // date, corner clock, footer
@@ -730,6 +735,7 @@ func (r *renderer) makeFaces(k fontKey) {
 	head := func(bold bool, size int) font.Face { return headline.face(bold, float64(r.s(size))) }
 	r.clock = head(true, 230)
 	r.big = head(true, 100)
+	r.mark = head(true, 64)
 	r.ampm = head(true, 56)
 	at100 := fontKey{k.name, k.gen, 0}
 	r.ringClock, r.ringAmpm = at100.face(true, float64(r.s(230))), at100.face(true, float64(r.s(56)))
@@ -1093,6 +1099,16 @@ func (r *renderer) draw(s scene) {
 		r.press.on = false
 	}
 	r.underDrawer(s, func() {
+		// With the Muse character a turn is the character alone, in the middle of the screen. It
+		// listens, thinks and talks as the turn does, and the answer is for the ear: a long one does
+		// not fit beside it, and what was heard is Muse's caption of the recording, which is not
+		// what it answers from.
+		if r.turnAvatar(s) {
+			if s.showVolume {
+				r.volumeBar(s)
+			}
+			return
+		}
 		var behind *image.RGBA // the photo behind the idle page, when it has one
 		clock := false         // the clock's own page, whose places to tap show a press (pressClock)
 		switch s.phase {

@@ -55,6 +55,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/home"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/houseword"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
+	gadget "github.com/HuskerMinion/techo5/echod/internal/feature/muse"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/mute"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/notify"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/phone"
@@ -253,6 +254,20 @@ type Display struct {
 	viewAt        time.Time
 	turnBegan     time.Time // when the current or most recent voice turn started (addonPageInTurn)
 	link          linkWatch // whether Home Assistant and the Wi-Fi are there, for the clock faces to say
+	replyAt       time.Time // when the current answer's speaking began (text_flow_spot.go)
+	// The current answer's pictures (reply_images_spot.go): replyPics the ones fetched
+	// so far, replyPicsKey the answer they were fetched for and replyPicsURLs their
+	// addresses, so a state change that is not a new answer starts no second fetching.
+	// replyPicsAt is when they stood ready — the pictures' own clock starts there,
+	// not at the speaking's start — and replyPicIdx the one standing now, with
+	// replyPicSince when it took the face, so each is held to its minimum standing
+	// time before a later one takes it.
+	replyPics     *replyImageSet
+	replyPicsKey  string
+	replyPicsURLs []string
+	replyPicsAt   time.Time
+	replyPicIdx   int
+	replyPicSince time.Time
 	volume        int
 	volAt         time.Time
 	// volFollowed is the level shown being the followed player's on Now Playing, a percentage, rather
@@ -387,6 +402,18 @@ type Display struct {
 	// on what was on the screen.
 	callees   []phone.Callee
 	callShown bool
+	// museCall is the realtime call with Muse the screen started, while it is up (muse_call_spot.go);
+	// museFail why the last one failed and when, while its face is up; museBtnShown the conversation
+	// face's Call button on the frame last drawn, museClockBtnShown the plain clock face's, and
+	// museBadgeShown the badge on the Muse's disc on the clock with the Muse up: taps act on what
+	// was on the screen. runCtx is Run's context, which a call started from the screen lives under.
+	museCall          *gadget.Call
+	museFail          error
+	museFailAt        time.Time
+	museBtnShown      bool
+	museClockBtnShown bool
+	museBadgeShown    bool
+	runCtx            context.Context
 	// slowSaid is when a slow frame was last logged.
 	slowSaid time.Time
 
@@ -579,6 +606,14 @@ func build() *Display {
 	d.listenDashboard()
 	assistant.SetScreen(d.showPageSpot)
 	phone.Get().Changed.Listen(d.callLights)
+	// A realtime call with Muse has the microphones and the speaker for its whole length: no
+	// turn starts while one is up. feature/voice cannot be asked from feature/muse (voice
+	// imports it, for the turns Muse answers), so the screen, which starts the calls and
+	// stands above both, does the wiring.
+	voice.BlockTurns(func() bool {
+		_, up := gadget.Get().CallStatus()
+		return up
+	})
 	// The mute button toggles the mute on the buttons' goroutine; redraw once it has.
 	buttons.Get().Events.Listen(func(buttons.Event) {
 		go func() {
@@ -830,11 +865,15 @@ func (d *Display) changed(s voice.State) {
 		// A request that failed is said whatever was put away before it: it is a new thing to say.
 		d.quiet = false
 	}
+	if s.Phase == "replying" && d.view.Phase != "replying" {
+		d.replyAt = time.Now() // the answer's words follow its speaking from here
+	}
 	d.view = s
 	if s.Longer != "" {
 		d.addon.touched = now // talked to is used: its page does not go for want of a touch
 	}
 	d.viewAt = now
+	d.noteReplyImages(s)
 	// A question about the weather brings the weather face up once the answer is done. Not when the
 	// device answers directly: its assistant knows where a question was about and puts the face up
 	// itself (showPageSpot).
@@ -995,6 +1034,11 @@ func (d *Display) gesture(g touch.Gesture) {
 	}
 
 	if d.callGesture(g) || d.ringGesture(g) || d.pinGesture(g) {
+		return
+	}
+	// A call with Muse up, or the face saying why one failed: its gestures are its own, as a
+	// phone call's are. Under a ring, whose tap is the silence it is reaching for.
+	if d.museCallGesture(g) {
 		return
 	}
 	// The setup page asking something of whoever is at the device: a browser to be let in, or takes of
@@ -1259,6 +1303,26 @@ func (d *Display) gesture(g touch.Gesture) {
 	}
 	switch g.Kind {
 	case touch.Tap:
+		// The conversation face's Call button, before the words under it: a tap on it is the one
+		// tap on a finished turn that means more of the conversation, not the end of it. The
+		// plain clock face's is the same button in the same place, and the clock with the Muse
+		// up wears the badge on its disc: a tap on either is the clock being asked for the
+		// Muse, not for a turn.
+		d.mu.Lock()
+		museBtn, museClockBtn, museBadge := d.museBtnShown, d.museClockBtnShown, d.museBadgeShown
+		d.mu.Unlock()
+		if museBtn && onMuseCallButton(g.X, g.Y) {
+			go d.startMuseCall()
+			return
+		}
+		if museBadge && onMuseClockBadge(g.X, g.Y) {
+			go d.startMuseCall()
+			return
+		}
+		if museClockBtn && onMuseCallButton(g.X, g.Y) {
+			go d.startMuseCall()
+			return
+		}
 		// A finished turn's words: a tap puts them away rather than starting another turn.
 		if d.answerUp(time.Now()) {
 			d.clearAnswer()
@@ -1732,6 +1796,9 @@ func (d *Display) Close() error {
 
 // Run redraws until ctx is canceled: on the second while idle, faster while something moves.
 func (d *Display) Run(ctx context.Context) error {
+	d.mu.Lock()
+	d.runCtx = ctx
+	d.mu.Unlock()
 	btCtx, stopBT := context.WithCancel(ctx)
 	btDone := make(chan struct{})
 	go func() {
@@ -1775,6 +1842,38 @@ func styleCycleEligibleSpot(s *roundScene, boring, nightGlow, answerUp bool) boo
 		!s.setupAsking && !s.firstRunUp && !s.pin.open && s.portal == nil &&
 		!s.showNotification && !s.showReminder && !s.showAnnouncement && !s.announceRecording &&
 		s.addonCard == nil && s.photoHide == nil
+}
+
+// answerLinger is how long a finished turn's words stay on the face: the chosen answer
+// time (answer_time.go), stretched to let the words be read through when they run
+// longer than their window and have to scroll (text_flow_spot.go) — a scroll cut short
+// by the words going away would leave the end of an answer as unread as the old
+// ellipsis did. What is owed is only the scroll's remainder: the speaking already
+// carried the words as far as it got, and the lingering face continues from there
+// rather than scrolling them through a second time. The layout the words will be
+// drawn in decides how long they need: the wave-and-bars turn's when the equalizer
+// is on, else the conversation's, with the Muse's picture up or not and its Call
+// button offered or not.
+func (d *Display) answerLinger(view voice.State, now time.Time) time.Duration {
+	l := linger()
+	if d.r == nil || (view.Heard == "" && view.Reply == "") {
+		return l
+	}
+	eq := equalizerOn()
+	avatar := false
+	if !eq {
+		avatar = d.r.turnAvatarDisc("lingering", now) != nil
+	}
+	// How long the answer was spoken for, from its speaking's start to the state
+	// change that finished the turn: the base its lingering scroll continues from.
+	spokeFor := time.Duration(0)
+	if !d.replyAt.IsZero() && d.viewAt.After(d.replyAt) {
+		spokeFor = d.viewAt.Sub(d.replyAt)
+	}
+	if need := d.r.answerRemainTime(view.Heard, view.Reply, avatar, gadget.Get().Ready(), eq, spokeFor); need > l {
+		return need
+	}
+	return l
 }
 
 func (d *Display) frame() (next time.Duration) {
@@ -1849,6 +1948,8 @@ func (d *Display) frame() (next time.Duration) {
 		phase:     view.Phase,
 		heard:     view.Heard,
 		reply:     view.Reply,
+		wordsAt:   at,
+		replyAt:   d.replyAt,
 		menuOpen:  d.menuOpen,
 		menuMode:  d.menuMode,
 		menuSel:   d.menuSel,
@@ -1858,6 +1959,10 @@ func (d *Display) frame() (next time.Duration) {
 		radarOn:   d.radar,
 		sheetOpen: sheetOpen,
 		sheetGrid: sheetGrid,
+	}
+	s.museCall = museCallViewOf(d.museCall, d.museFail, d.museFailAt, now)
+	if d.museFail != nil && !s.museCall.failed {
+		d.museFail = nil // the failure's face has had its time, or a call is up over it
 	}
 	quiet := d.quiet
 	// A followed player's level is the page's: not over the ring menu, whose volume is this device's.
@@ -1892,7 +1997,7 @@ func (d *Display) frame() (next time.Duration) {
 	_, reminding := remind.Get().Showing()
 	vs := video.Get().State()
 	busy := view.Phase != "idle" || sheetOpen || ringingNow(now).any() || phone.Get().Busy() || pinIsOpen() ||
-		sunriseProgress(now) > 0 || asksAtDevice() || reminding || vs.Active() || d.panelActive() || keepawake.Held()
+		sunriseProgress(now) > 0 || asksAtDevice() || reminding || vs.Active() || d.panelActive() || keepawake.Held() || s.museCall.up
 	if d.awayTick(now, on, busy, view.Phase != "idle", nightNow(now)) {
 		d.mu.Lock()
 		on = d.on
@@ -1959,7 +2064,7 @@ func (d *Display) frame() (next time.Duration) {
 		}
 		return time.Hour
 	}
-	if view.Phase == "idle" && (view.Heard != "" || view.Reply != "" || view.Failed != "") && now.Sub(at) < linger() {
+	if view.Phase == "idle" && (view.Heard != "" || view.Reply != "" || view.Failed != "") && now.Sub(at) < d.answerLinger(view, now) {
 		s.phase = "lingering"
 		s.failed = failedShown(view.Failed)
 	}
@@ -1970,6 +2075,32 @@ func (d *Display) frame() (next time.Duration) {
 	s.cue, s.phase, s.heard, s.reply, s.turnOver = d.turnScene(s.phase, s.heard, s.reply, s.failed)
 	s.longer = longerOf(view, now)
 	s.said = voice.Spoken(s.reply, now)
+	// An answer's pictures (reply_images_spot.go): while the answer is spoken, and
+	// while it lingers, a picture stands on the face — while it is spoken, the one
+	// the pictures' own clock has reached, that clock starting when the first of
+	// them could stand and sharing the speaking time then left, each picture held
+	// to its minimum standing time; and the last of them once the speaking is
+	// over. A picture whose own words are empty borrows the words being said, by
+	// the speaking's own progress.
+	d.mu.Lock()
+	pics := d.replyPics
+	picsAt := d.replyPicsAt
+	d.mu.Unlock()
+	if pics != nil && pics.reply == view.Reply && len(pics.pics) > 0 &&
+		(s.phase == "replying" || s.phase == "lingering") {
+		idx := len(pics.pics) - 1
+		capP := 1.0
+		if s.phase == "replying" {
+			p := replyImageProgress(view.Reply, s.replyAt, picsAt, now)
+			idx = d.replyImageStand(replyImageIndex(p, len(pics.pics)), now)
+			capP = speechProgress(view.Reply, now.Sub(s.replyAt))
+		}
+		s.replyPic = pics.pics[idx]
+		s.replyCaption = pics.caps[idx]
+		if s.replyCaption == "" {
+			s.replyCaption = replySpokenPrefix(view.Reply, capP)
+		}
+	}
 	if equalizerOn() && (s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.phase == "lingering") {
 		s.eq = eqFor(s.phase, nightNow(now), now)
 		s.eq.wave = waveOn()
@@ -2029,6 +2160,7 @@ func (d *Display) frame() (next time.Duration) {
 	}
 	s.call = phone.Get().State()
 	s.atDoor = s.call.Phase != phone.Idle && doorbell.Get().AtDoor(now)
+	s.museOnline = gadget.Get().Ready()
 	s.weather = home.Get().Weather()
 	s.style = styleFactsFor(clockStyle(), now)
 	s.style.named = d.styleName(now)
@@ -2106,7 +2238,7 @@ func (d *Display) frame() (next time.Duration) {
 	// through to clockFace. Background mode rides along with it; Screensaver only takes over once it
 	// has held for the configured wait, tracked by how long it has run continuously.
 	boring := s.phase == "idle" && s.call.Phase == phone.Idle && !s.ringing.any() && !s.showVolume &&
-		!s.showCamera && !s.nowPlaying && !s.menuOpen && !s.sheetOpen
+		!s.showCamera && !s.nowPlaying && !s.menuOpen && !s.sheetOpen && !s.museCall.up && !s.museCall.failed
 	// A browser waiting to be let in is a page of its own, over whatever is on the screen: asking for
 	// the setup page is done from the settings screen, so the answer has to reach somebody who is
 	// still standing in it. It was set only on the idle page once, and the press could not be given
@@ -2342,6 +2474,9 @@ func (d *Display) frame() (next time.Duration) {
 	d.pressUnshown(s.press, d.r.press.shown)
 	d.mu.Lock()
 	d.callShown = d.r.callDrawn
+	d.museBtnShown = d.r.museBtnDrawn
+	d.museClockBtnShown = d.r.museClockBtnDrawn
+	d.museBadgeShown = d.r.museBadgeDrawn
 	d.mu.Unlock()
 	painted := time.Now()
 	plain := s.nightClockFace() || s.muted || s.cameraLive || s.addonListening
@@ -2420,8 +2555,12 @@ func (d *Display) frame() (next time.Duration) {
 			return waveFrame // ten a second: the orb and the face are soft and need no more
 		}
 		return eqFrame // the bars are moving
-	case s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.showVolume || s.menuOpen || s.btPairing || s.call.Phase != phone.Idle || s.ringing.any():
+	case s.phase == "listening" || s.phase == "thinking" || s.phase == "replying" || s.showVolume || s.menuOpen || s.btPairing || s.call.Phase != phone.Idle || s.ringing.any() || s.museCall.up:
 		return activeFrame
+	case d.r.wordsScrolling:
+		return activeFrame // a finished turn's words are still scrolling through (text_flow_spot.go)
+	case d.r.clockAnimWait > 0:
+		return d.r.clockAnimWait // the clock's Muse is moving: its pack sets the pace
 	default:
 		return time.Until(now.Truncate(idleFrame).Add(idleFrame))
 	}

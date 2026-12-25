@@ -27,7 +27,14 @@ find "$W/in" -type f -name '*.sh' -exec sed -i 's/\r$//' {} +
 # the packages here.
 map=--map-auto
 command -v newuidmap >/dev/null || map=
-unshare -Ur $map sh "$W/in/tools/mkrootfs.sh" -i "$W/in" -o "$W/rootfs.tar.gz" -w "$W" \
-	-V "$VERSION" -z "$TZNAME" -a armv7 -A "$APK"
+if [ "$(id -u)" = 0 ]; then
+	# Already root (a build VM): the user namespace above only exists to own files as root
+	# without sudo, and some sandboxes refuse the uid_map write. Run mkrootfs directly.
+	sh "$W/in/tools/mkrootfs.sh" -i "$W/in" -o "$W/rootfs.tar.gz" -w "$W" \
+		-V "$VERSION" -z "$TZNAME" -a armv7 -A "$APK"
+else
+	unshare -Ur $map sh "$W/in/tools/mkrootfs.sh" -i "$W/in" -o "$W/rootfs.tar.gz" -w "$W" \
+		-V "$VERSION" -z "$TZNAME" -a armv7 -A "$APK"
+fi
 # The path the caller copies from: a Windows path under WSL, a plain one on Linux.
 wslpath -w "$W/rootfs.tar.gz" 2>/dev/null || echo "$W/rootfs.tar.gz"

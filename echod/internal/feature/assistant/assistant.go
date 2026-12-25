@@ -19,6 +19,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/llm"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/nowtext"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/speech"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/triggers"
 )
 
@@ -94,7 +95,7 @@ func (a *Assistant) Think(ctx context.Context, heard string) (string, error) {
 		added = append(added, m)
 		if len(m.ToolCalls) == 0 {
 			a.remember(added, g.Read())
-			return spoken(m.Content), nil
+			return speech.Spoken(m.Content), nil
 		}
 		for _, call := range m.ToolCalls {
 			if n := call.Function.Name; n == "web_search" || n == "read_page" {
@@ -117,7 +118,7 @@ func (a *Assistant) Think(ctx context.Context, heard string) (string, error) {
 	if m, err := c.Chat(ctx, msgs, nil); err == nil && strings.TrimSpace(m.Content) != "" {
 		added = append(added, m)
 		a.remember(added, g.Read())
-		return spoken(m.Content), nil
+		return speech.Spoken(m.Content), nil
 	}
 	a.remember(added, g.Read())
 	return "Sorry, I got stuck on that one.", nil
@@ -218,15 +219,6 @@ func instructions(b config.Brain, now time.Time) string {
 		s.WriteString(p)
 	}
 	return s.String()
-}
-
-// spoken tidies an answer for speech: a model told not to use markdown sometimes does anyway, and
-// its typographic punctuation (a non-breaking hyphen, a curly apostrophe) is plain for the voice.
-func spoken(s string) string {
-	r := strings.NewReplacer("**", "", "__", "", "`", "", "#", "",
-		"‑", "-", "‐", "-", "–", "-", "—", ", ", "‘", "'", "’", "'", "“", `"`, "”", `"`,
-		" ", " ", " ", " ")
-	return strings.TrimSpace(r.Replace(s))
 }
 
 // readsTheWeb is the tools that bring words from outside into a turn: the web's, a calendar's, which

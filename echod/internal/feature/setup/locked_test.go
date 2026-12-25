@@ -92,7 +92,7 @@ func TestAWaitThatRanOutSaysSo(t *testing.T) {
 	// And a press is still a press.
 	c = ask(t, f)
 	f.button(buttons.Event{Name: buttons.Action, Kind: buttons.Tap})
-	if got := state(f, c); got != `{"in":true,"waiting":false}` {
+	if got := state(f, c); got != `{"in":true,"muse":"Not paired.","muse_phase":"unpaired","waiting":false}` {
 		t.Errorf("after the press, the poll says %s", got)
 	}
 }

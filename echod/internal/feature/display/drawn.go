@@ -3,6 +3,7 @@
 package display
 
 import (
+	_ "embed"
 	"image"
 	"log/slog"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"golang.org/x/image/font/opentype"
 
 	"github.com/HuskerMinion/techo5/echod/internal/feature/dashboard"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/mdi"
 )
 
@@ -119,6 +121,15 @@ type dashAdjusting struct {
 	value  float64
 }
 
+// The screen's text fonts: Noto Sans JP subsets (JIS kanji, kana, Latin), embedded so Japanese
+// renders instead of tofu boxes. Local patch over the fork's Latin-only gofont faces.
+//
+//go:embed noto-jp-regular.ttf
+var jpRegularTTF []byte
+
+//go:embed noto-jp-bold.ttf
+var jpBoldTTF []byte
+
 var (
 	iconFont  *opentype.Font
 	iconOnce  sync.Once
@@ -126,6 +137,18 @@ var (
 
 	textFaces sync.Map // textKey → font.Face
 )
+
+var (
+	textFonts     [2]*opentype.Font // the JP subsets: regular, bold
+	textFontsOnce sync.Once
+	jpFaces       sync.Map // jpTextKey → font.Face
+)
+
+// jpTextKey is a JP text face (textFace): bold or not, and its size in pixels.
+type jpTextKey struct {
+	bold bool
+	px   int
+}
 
 // textKey is a text face made for a big dashboard tile: its font, bold or not, and its size in pixels.
 type textKey struct {
@@ -136,8 +159,47 @@ type textKey struct {
 
 // textFace is the screen's own font at size, regular or bold, made once: for the dashboard's bigger
 // tiles, whose words grow with them past the fixed sizes the rest of the page uses.
+// textFace is the screen's own font at size, regular or bold, made once: for the dashboard's bigger
+// tiles, whose words grow with them past the fixed sizes the rest of the page uses. In this build it
+// draws in the embedded Noto Sans JP subsets (above), so Japanese renders instead of tofu boxes,
+// whatever font the rest of the screen is set to.
 func (r *paint) textFace(bold bool, size int) font.Face {
-	return r.textFacePx(bold, r.s(size))
+	if r.faceKey().name != fonts.Go {
+		// A chosen font is the owner's: its faces are upstream's (textFacePx).
+		return r.textFacePx(bold, r.s(size))
+	}
+	px := float64(r.s(size))
+	if ts := r.faceKey().size; ts > 0 {
+		px *= float64(ts) / 100 // the text size, as fontKey.face applies it
+	}
+	return jpFaceAt(bold, int(px))
+}
+
+// jpFaceAt is a face of the embedded JP subsets at px pixels, made once: the renderers'
+// own faces (render_spot.go's makeFaces, the sheets'), which are sized in pixels of
+// their own rather than in the paint's text size.
+func jpFaceAt(bold bool, px int) font.Face {
+	textFontsOnce.Do(func() {
+		textFonts[0], _ = opentype.Parse(jpRegularTTF)
+		textFonts[1], _ = opentype.Parse(jpBoldTTF)
+	})
+	f := textFonts[0]
+	if bold {
+		f = textFonts[1]
+	}
+	if f == nil {
+		return nil
+	}
+	key := jpTextKey{bold, px}
+	if fc, ok := jpFaces.Load(key); ok {
+		return fc.(font.Face)
+	}
+	fc, err := opentype.NewFace(f, &opentype.FaceOptions{Size: float64(px), DPI: 72, Hinting: font.HintingFull})
+	if err != nil {
+		return nil
+	}
+	jpFaces.Store(key, fc)
+	return fc
 }
 
 // textFacePx is textFace at px pixels, unscaled: for a page that sizes its words by its own measure,

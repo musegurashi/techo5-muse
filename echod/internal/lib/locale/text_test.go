@@ -172,7 +172,7 @@ func TestDrawingTranslationKeysExist(t *testing.T) {
 func TestJapaneseDatesAndWeather(t *testing.T) {
 	at := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
 	for got, want := range map[string]string{
-		LongDate(at, "ja"): "1月5日（月曜日）", ShortDate(at, "ja"): "1/5（月）",
+		LongDate(at, "ja"): "1月5日 月曜日", ShortDate(at, "ja"): "1月5日（月）",
 		MonthYear(at, "ja"): "2026年1月",
 		MonthDay(at, "ja"):  "1月5日", PhotoDate(at, "ja"): "2026年1月5日",
 		DayAndNumber(at, "ja"): "5日（月）", Sky("sunny", "ja"): "晴れ",

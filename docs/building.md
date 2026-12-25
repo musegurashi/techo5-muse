@@ -36,7 +36,7 @@ and the kernel need a Linux machine or virtual machine.
 Get the code (the three repositories side by side, if you build for more than one device):
 
 ```
-git clone https://github.com/HuskerMinion/techo5
+git clone https://github.com/wobsoriano/hey-muse
 cd techo5
 ```
 
@@ -409,6 +409,13 @@ The wake word models are the exception, on purpose: openWakeWord's front end (`l
 the stop word (`feature/detect/assets`) stay in the daemon, since hearing the wake word is the
 device's core job and has to work before, or without, any download.
 
+## Optional: the built-in voice
+
+[tools/linux/build-pico.sh](../tools/linux/build-pico.sh) compiles the built-in voice's helper (SVOX
+Pico, tools/pico) for armv7 with `zig cc`, on macOS, Linux or WSL. `deploy-rootfs.sh` includes
+`bin/techo5-pico-arm` and the voice's data when it exists. Without it Muse can only answer aloud
+through a speech endpoint.
+
 ## Optional: a CPU profile from a device
 
 To see where the daemon spends its time on a unit, turn SSH on and write the number of seconds to a
@@ -460,6 +467,9 @@ are PowerShell scripts for the maintainer's Windows machine. Devices only take a
 project's key, and the installers check the same signature before they believe a manifest, so a fork
 publishing its own releases needs its own key, a daemon built with its public key
 (`echod/internal/update/trust.go`) and the same key in `tools/techo5lib.py` (`RELEASE_KEY`).
+
+This repository is such a fork. Its own release, from a Mac, is in
+[releasing-the-fork.md](releasing-the-fork.md).
 
 `TECHO5_SIGN_KEY` never leaves the maintainer's machine — it is not a GitHub Actions secret, and the
 build itself does not need to happen locally to keep that true. Pushing a release tag runs

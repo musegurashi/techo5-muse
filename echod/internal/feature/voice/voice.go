@@ -187,6 +187,37 @@ func pressOwned() bool {
 	return fn != nil && fn()
 }
 
+// blockers say a turn must not start now, because something else has the microphones and the
+// speaker for a conversation of its own: a realtime call with Muse (feature/muse) is the one
+// there is. They are registered rather than asked for, the way OwnsPress is: the call's package
+// cannot import this one (this one imports it, for the turns Muse answers), so the wiring is
+// done from the screen that starts calls, which stands above both.
+var blockers struct {
+	mu  sync.Mutex
+	fns []func() bool
+}
+
+// BlockTurns registers something a turn must wait for: while fn says so, no turn starts — not
+// from a wake word, not from a press, not from a hold. Registered once, at start-up.
+func BlockTurns(fn func() bool) {
+	blockers.mu.Lock()
+	defer blockers.mu.Unlock()
+	blockers.fns = append(blockers.fns, fn)
+}
+
+// turnBlocked is whether anything registered says a turn must not start now.
+func turnBlocked() bool {
+	blockers.mu.Lock()
+	fns := blockers.fns
+	blockers.mu.Unlock()
+	for _, fn := range fns {
+		if fn != nil && fn() {
+			return true
+		}
+	}
+	return false
+}
+
 // build makes the satellite and the conversation together: the satellite's callbacks are the
 // conversation's inputs, and the conversation answers back through it.
 //
@@ -337,10 +368,10 @@ func (v *Voice) Run(ctx context.Context) error {
 	return nil
 }
 
-// Ready reports whether Home Assistant has a voice pipeline listening. Wake detection runs before
-// that happens, but nothing can be done with a detection until it does, so this is what the device
-// shows on the ring while it comes up.
-func (v *Voice) Ready() bool { return v.vs.Subscribed() || config.Get().Brain.Direct() }
+// Ready reports whether Home Assistant has a voice pipeline listening, or the device answers on its
+// own. Wake detection runs before that happens, but nothing can be done with a detection until it
+// does, so this is what the device shows on the ring while it comes up.
+func (v *Voice) Ready() bool { return v.vs.Subscribed() || config.Get().Brain.Standalone() }
 
 // HomeAssistant reports whether Home Assistant itself has a voice pipeline listening, whatever the
 // brain. Ready is always true with a direct brain, so it says nothing about whether Home Assistant
@@ -476,6 +507,10 @@ func (v *Voice) CanAnswer(slot int) bool {
 }
 
 func (v *Voice) open(slot int, woke bool, at time.Time, heard wakeClarity, chimed time.Time, overTurn bool, wakeToken uint64) {
+	if turnBlocked() {
+		slog.Info("wake word while a call is up, ignored")
+		return
+	}
 	if micTaken() {
 		slog.Info("wake word ignored: the microphones are taken", "by", heldBy())
 		return
@@ -546,6 +581,13 @@ func (v *Voice) Cancel() {
 func (v *Voice) Action() {
 	// A call ringing or up is what the button is for until it is over: it answers or hangs up.
 	if phone.Get().Button() {
+		return
+	}
+
+	// A call of the device's own (a realtime call with Muse) has the microphones and the
+	// speaker: the press is not a question, and it must not reach Stop below, which would take
+	// the call's speaker away from under it. The screen that shows the call is where it is ended.
+	if turnBlocked() {
 		return
 	}
 
@@ -696,6 +738,9 @@ func (v *Voice) Stop() bool {
 // cancel: a press is the way out of a turn, so holding while one is running interrupts it with the
 // other assistant instead, which is the same thing saying the other wake word would do.
 func (v *Voice) ActionHold() {
+	if turnBlocked() {
+		return
+	}
 	// Where holding on reaches something else (buttons.LongHold), a hold with no second assistant set
 	// up is on its way there, not a request to report as failed.
 	if buttons.LongHolds() {

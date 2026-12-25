@@ -225,7 +225,7 @@ func (d *direct) say(turn context.Context, b config.Brain, reply string) (spokeA
 	var failed error // written before pieces is closed, read after
 	safe.Go("direct speech", func() {
 		defer close(pieces)
-		failed = speech(ctx, b, reply, func(pcm []int16, rate int) error {
+		failed = directSpeech(ctx, b, reply, func(pcm []int16, rate int) error {
 			select {
 			case pieces <- piece{pcm, rate}:
 				return nil
@@ -294,12 +294,12 @@ func (d *direct) say(turn context.Context, b config.Brain, reply string) (spokeA
 	}
 }
 
-// speech hands each the answer as the text-to-speech server speaks it, at the rate it plays at: speech
+// directSpeech hands each the answer as the text-to-speech server speaks it, at the rate it plays at: speech
 // made above the voice rate keeps its band, as a reply Home Assistant serves does (media.SpeechRate). A
 // server that changes rate part way gets a new rater from there, the old one's tail handed on first: one
 // rater runs on at the rate it began with, and the rest would play at the wrong speed. What each is
 // handed stays at the rate the answer began to play at.
-func speech(ctx context.Context, b config.Brain, reply string, each func(pcm []int16, rate int) error) error {
+func directSpeech(ctx context.Context, b config.Brain, reply string, each func(pcm []int16, rate int) error) error {
 	var rater *media.VoiceRater
 	var rate, to int
 	give := func(pcm []int16) error {

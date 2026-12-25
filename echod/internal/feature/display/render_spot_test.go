@@ -26,6 +26,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/hass"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/locale"
 	"github.com/HuskerMinion/techo5/echod/pkg/addonapi"
 )
 
@@ -56,6 +57,24 @@ func TestDialGeometry(t *testing.T) {
 	}
 	if _, middle := dialHitAt(center, center, 0, len(mainItems)); !middle {
 		t.Error("the center is not the middle")
+	}
+}
+
+// The Classic clock's date in Japanese (the screen language set to "ja") is the locale's short
+// date: the month and the day, and the weekday's kanji in full-width brackets after them.
+func TestJPDate(t *testing.T) {
+	for _, c := range []struct {
+		at   time.Time
+		want string
+	}{
+		{time.Date(2026, 12, 24, 18, 38, 0, 0, time.Local), "12月24日（木）"}, // a Thursday
+		{time.Date(2026, 12, 27, 9, 0, 0, 0, time.Local), "12月27日（日）"},   // a Sunday
+		{time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local), "1月1日（金）"},       // a Friday
+		{time.Date(2027, 2, 6, 12, 0, 0, 0, time.Local), "2月6日（土）"},      // a Saturday
+	} {
+		if got := locale.ShortDate(c.at, "ja"); got != c.want {
+			t.Errorf("ShortDate(%s, ja): got %q, want %q", c.at.Format("2006-01-02"), got, c.want)
+		}
 	}
 }
 

@@ -341,7 +341,7 @@ func TestADirectAnswerChangingRate(t *testing.T) {
 			say("audio-stop", c.second, nil)
 		})
 		got := 0
-		if err := speech(context.Background(), b, "One. Two.", func(pcm []int16, rate int) error {
+		if err := directSpeech(context.Background(), b, "One. Two.", func(pcm []int16, rate int) error {
 			if rate != c.want {
 				t.Errorf("%d then %d Hz: a piece at %d Hz, want %d", c.first, c.second, rate, c.want)
 			}

@@ -25,6 +25,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/feature/timer"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/touch"
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wake"
 )
 
@@ -215,14 +216,23 @@ var spotFaceCache struct {
 }
 
 // spotFaces are the settings screen's text sizes on the round panel, a size down from the Show's, in
-// the font k names; made once per font.
+// the embedded JP subsets (drawn.go), so the sheet's words render in the screen's language; made
+// once per font key.
 func spotFaces(k fontKey) *sheetFaces {
 	spotFaceCache.mu.Lock()
 	defer spotFaceCache.mu.Unlock()
 	if fc, ok := spotFaceCache.faces[k]; ok {
 		return fc
 	}
-	f := func(bold bool, size float64) font.Face { return k.face(bold, size) }
+	f := func(bold bool, size float64) font.Face {
+		if k.name != fonts.Go {
+			return k.face(bold, size)
+		}
+		if k.size > 0 {
+			size *= float64(k.size) / 100
+		}
+		return jpFaceAt(bold, int(size))
+	}
 	fc := &sheetFaces{
 		header: f(true, 30), label: f(false, 24), labelBold: f(true, 24), sub: f(false, 16),
 		value: f(false, 20), nav: f(false, 20), navBold: f(true, 20), button: f(true, 19),

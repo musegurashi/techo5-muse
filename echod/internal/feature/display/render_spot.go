@@ -12,6 +12,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/lib/fonts"
 	"golang.org/x/image/font"
+	"golang.org/x/image/math/fixed"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/alarm"
@@ -62,14 +63,31 @@ const ampmGap = 10
 // own color (the Spot's colors cannot be chosen, and a red AM/PM by a white time read as a mistake); on a 24-hour clock the time stands alone. At a large text size the two
 // move left together as far as it takes to keep the AM/PM on the face.
 func (r *roundRenderer) timeLine(now time.Time, baseline int) {
-	hm, s := clockHM(now), clockSuffix(now)
-	hw := r.width(r.clock, hm)
-	x := center - hw/2
-	if s != "" {
-		x -= max(0, x+hw+ampmGap+r.width(r.title, s)-(2*center-ampmEdge))
-		r.text(r.title, s, x+hw+ampmGap, baseline, colText)
+	r.timeLineSized(now, baseline, r.clock)
+}
+
+// timeLineSized is timeLine with the time in the face given: the Classic clock with the
+// Muse on it sets its time in clockSmall, under the disc (classicClockFace). The time
+// is centered by its ink (centeredInk), and with an AM/PM the pair is centered as one
+// group: centering the time alone and hanging the suffix off its right left the two
+// standing right of the middle by half the suffix.
+func (r *roundRenderer) timeLineSized(now time.Time, baseline int, face font.Face) {
+	hm := clockHM(now)
+	suffix := clockSuffix(now)
+	if suffix == "" {
+		r.centeredInk(face, hm, baseline, colText)
+		return
 	}
-	r.text(r.clock, hm, x, baseline, colText)
+	lo, _ := inkSpan(face, hm)
+	_, sHi := inkSpan(r.title, suffix)
+	adv := font.MeasureString(face, hm)
+	right := adv + fixed.I(ampmGap) + sHi // the suffix ink's right edge, from the time's origin
+	x := fixed.I(center) - (lo+right)/2
+	if edge := fixed.I(2*center-ampmEdge) - fixed.I(1); x+right > edge {
+		x -= x + right - edge // the suffix stays on the face, as upstream's timeLine held it
+	}
+	r.text(face, hm, x.Round(), baseline, colText)
+	r.text(r.title, suffix, (x + adv + fixed.I(ampmGap)).Round(), baseline, colAccent)
 }
 
 // ampmEdge is how far in from the face's edge an AM/PM ends at the most: inside the ring around it.
@@ -100,9 +118,20 @@ type roundScene struct {
 	dashAdjust dashAdjusting
 	rooms      roomsView
 
-	now            time.Time
-	phase          string // idle, listening, thinking, replying, lingering
-	heard, reply   string
+	now          time.Time
+	phase        string // idle, listening, thinking, replying, lingering
+	heard, reply string
+	// replyPic is the current answer's picture standing on the face, when it carries
+	// pictures and they have been fetched (reply_images_spot.go), and replyCaption the
+	// words that go with it; nil and empty when the face is the conversation's own.
+	replyPic     *image.RGBA
+	replyCaption string
+	// wordsAt is when the turn's words last changed: the clock a finished turn's words
+	// scroll by (text_flow_spot.go).
+	wordsAt time.Time
+	// replyAt is when the answer's speaking began: the clock its words follow the
+	// voice by while they are being spoken (text_flow_spot.go).
+	replyAt        time.Time
 	failed         string     // why the request failed, while its line lingers in the answer's place (turn_failed.go)
 	said           float64    // how much of the reply the voice has said, 0 to 1 (voice.Spoken)
 	eq             *eqView    // a turn's picture, when turns are drawn as the wave or the bars
@@ -170,6 +199,13 @@ type roundScene struct {
 	// the doorbell pressed during it, which the call's face says rather than ringing (feature/doorbell).
 	call   phone.State
 	atDoor bool
+
+	// museCall is a realtime call with Muse (feature/muse), or the failure of one being shown
+	// briefly: its face is over everything but a phone call and a ring (muse_call_spot.go).
+	// museOnline is whether Muse is paired and connected, which is when a conversation and
+	// the clock offer their Call button.
+	museCall   museCallView
+	museOnline bool
 
 	// ringing is a timer or an alarm sounding: its face is over everything but a call.
 	ringing ringing
@@ -321,6 +357,10 @@ type roundRenderer struct {
 	// secrets is where the frame last drawn showed the hotspot's password and its code, covered in
 	// screenshots (portal_spot.go); under zmu.
 	secrets []image.Rectangle
+	// clockSmall is the time at 54, for the Classic clock with the Muse on it: the disc
+	// takes the face, so the time shrinks to stand at its foot (classicClockFace).
+	clockSmall font.Face
+
 	// reminderMax is how far a reminder's words could scroll in the frame last drawn; under zmu.
 	reminderMax int
 	// alertPillAt is where an alert pill was drawn in the frame last drawn, for a tap, and alertMax how
@@ -330,6 +370,26 @@ type roundRenderer struct {
 	shapes      alertOverlay
 
 	wb *waveBuf // the wave turn screen's working memory, kept between frames
+
+	// avatar is the paired Muse's still as a disc, kept between frames (avatar_spot.go);
+	// avatarClock is the same still at the clock's larger size, and avatarCall at the call
+	// face's, the three faces drawing the Muse at different sizes.
+	avatar, avatarClock, avatarCall avatarCache
+
+	// animIdle and animWorking are the Muse's animation packs at the turn's size, played as
+	// discs on a turn, animIdleClock the idle pack at the clock's size, and the Call pair
+	// the packs at the call face's size (avatar_anim_spot.go); clockAnimWait is the frame
+	// interval the clock face last drawn asked for, read by the frame loop the way artDrawn
+	// is, and wordsScrolling whether a turn's words are still scrolling through their
+	// window, which asks for the next frame at the active pace (text_flow_spot.go).
+	animIdle, animWorking, animIdleClock avatarPlayer
+	animIdleCall, animWorkingCall        avatarPlayer
+
+	// flowStrip is the offscreen band a turn's flowing words are drawn into, so a line
+	// half scrolled off the window's top is cut at its edge (text_flow_spot.go).
+	flowStrip      *image.RGBA
+	clockAnimWait  time.Duration
+	wordsScrolling bool
 
 	// cameraSoundAt is where the camera page's sound control was drawn in the frame last drawn, for a
 	// tap, under zmu; empty when there was no control to draw.
@@ -345,6 +405,18 @@ type roundRenderer struct {
 	// done, so that a tap while a frame draws never finds them missing (see the Show's renderer).
 	drawnSound, drawnTalk image.Rectangle
 	drawnButtons          []image.Rectangle
+
+	// museBtnDrawn is the conversation face's Call button on the frame being drawn, read by the
+	// frame loop the way callDrawn is; museClockBtnDrawn is the plain clock face's, the same
+	// button in the same place, and museBadgeDrawn the badge on the Muse's disc on the
+	// clock with the Muse up (muse_call_spot.go). museEndAt is the call face's End button in
+	// the frame last drawn, for a tap, under zmu, and drawnMuseEnd that button in the frame
+	// being drawn, published with the camera controls (muse_call_spot.go).
+	museBtnDrawn      bool
+	museClockBtnDrawn bool
+	museBadgeDrawn    bool
+	museEndAt         image.Rectangle
+	drawnMuseEnd      image.Rectangle
 
 	// styleFaces are the clock styles' faces, made as they are first needed (render_styles_spot.go).
 	styleFaces map[spotFaceKey]font.Face
@@ -378,12 +450,32 @@ func newRoundRenderer(dst *image.RGBA) *roundRenderer {
 		rowCard: image.Rect(spotCardLeft, 0, spotCardRight, side)}}
 	k, _ := r.fontChanged()
 	r.makeFaces(k)
+	r.avatar = avatarCache{size: turnAvatarDiscSize}
+	r.avatarClock = avatarCache{size: clockAvatarDiscSize}
+	r.avatarCall = avatarCache{size: callAvatarDiscSize}
+	r.animIdle = avatarPlayer{variant: "idle", size: turnAvatarDiscSize}
+	r.animWorking = avatarPlayer{variant: "working", size: turnAvatarDiscSize}
+	r.animIdleClock = avatarPlayer{variant: "idle", size: clockAvatarDiscSize}
+	r.animIdleCall = avatarPlayer{variant: "idle", size: callAvatarDiscSize}
+	r.animWorkingCall = avatarPlayer{variant: "working", size: callAvatarDiscSize}
 	return r
 }
 
 // makeFaces makes the renderer's faces in the font named (font.go).
 func (r *roundRenderer) makeFaces(k fontKey) {
 	face := func(bold bool, size float64) font.Face {
+		// The embedded JP subsets first (drawn.go): the faces the device was
+		// verified with, which carry the screen language's glyphs. The named
+		// font stands behind them for any face they cannot make.
+		if k.name != fonts.Go {
+			return k.face(bold, size)
+		}
+		if k.size > 0 {
+			size *= float64(k.size) / 100 // the text size, as k.face applies it
+		}
+		if fc := jpFaceAt(bold, int(size)); fc != nil {
+			return fc
+		}
 		fc := k.face(bold, size)
 		if fc == nil {
 			panic("no font face at all, not even Go's")
@@ -392,6 +484,7 @@ func (r *roundRenderer) makeFaces(k fontKey) {
 	}
 	r.font, r.fontGen, r.textSize, r.fc, r.styleFaces = k.name, k.gen, k.size, spotFaces(k), nil
 	r.clock = face(true, 104)
+	r.clockSmall = face(true, 54)
 	r.mid = face(true, 64)
 	r.title = face(true, 34)
 	r.body = face(false, 26)
@@ -438,7 +531,9 @@ func (r *roundRenderer) draw(s roundScene) {
 	// the face, with no rim.
 	if s.showVideo {
 		r.clearCameraSoundTap()
+		r.clearMuseTaps()
 		r.publishCameraTaps()
+		r.publishMuseTaps()
 		r.videoOver = r.videoFace(s)
 		return
 	}
@@ -447,9 +542,14 @@ func (r *roundRenderer) draw(s roundScene) {
 	r.zmu.Unlock()
 	fillCanvas(r.dst, colBackground)
 	r.callDrawn, r.artDrawn = false, false
+	r.museBtnDrawn, r.museClockBtnDrawn, r.museBadgeDrawn = false, false, false
+	r.clockAnimWait = 0
+	r.wordsScrolling = false
 	r.clearAlertTaps()
 	r.clearCameraSoundTap()
+	r.clearMuseTaps()
 	defer r.publishCameraTaps()
+	defer r.publishMuseTaps()
 
 	// A cue turn's rim and captions go over the face it was on, when that face is one to be looked at
 	// rather than answered, the night clock included (render_cue_spot.go).
@@ -477,6 +577,12 @@ func (r *roundRenderer) draw(s roundScene) {
 	}
 	if s.ringing.any() {
 		r.ringFace(s)
+		return
+	}
+	// A call with Muse, under a phone call and under a ring (whose tap is the silence being
+	// reached for, and whose sound the call waits out), over everything else.
+	if s.museCall.up || s.museCall.failed {
+		r.museCallFace(s)
 		return
 	}
 	// A browser waiting to be let in: the answer is a tap here, since this device has no button for
@@ -716,80 +822,235 @@ func (r *roundRenderer) clockFaceWhole(s roundScene) {
 	r.classicClockFace(s)
 }
 
+// The Classic clock's layout with the Muse up: the day stacked at the foot of the face,
+// under the disc — the weather, the time at 54, the date — and one line more under the
+// date when it fits the circle there. The stack rides 16 lower than it did: the Call
+// badge on the disc's edge rode down again (muse_call_spot.go), and the stack keeps
+// its distance from the badge's foot — the badge has since ridden 10 back up, its
+// foot at 328, now the weather line is shown, so the weather's top at 338 stands 10
+// clear under it — with the gaps between the lines tightened to pay for the ride
+// (48, 32 and 20 where they were 56, 36 and 24), and the date and the foot line
+// still inside the rim (its inner edge is 462 at the middle).
+const (
+	clockWeatherBase = 362 // the weather's baseline under the disc
+	clockTimeBase    = 410 // the time's baseline, at 54
+	clockDateBase    = 442 // the date's baseline under the time
+	// The foot line rides no lower: it already stands at the rim's inner edge
+	// (462 at the middle), so the date's ride stops 4 short of it and the line
+	// under the date stands closer than its fellows stand from each other.
+	clockFootBase = 462 // one line more under the date, when it fits
+)
+
 // classicClockFace is the clock face as it has always been: the time, the date and the weather.
 func (r *roundRenderer) classicClockFace(s roundScene) {
 	now := s.now
-	r.alertPill(s.alerts.Here, clockPillY)
-	// An add-on's card along the foot of the face: the time and the date move up clear of it, and the
-	// lines that go under the date (the weather, a timer, a missed call) wait under the card.
-	up, under := 0, true
-	if top := r.addonCardTop(s); top > 0 {
-		up, under = max(0, 290+14-top), false
-	}
-	r.timeLine(now, 240-up)
-	r.centered(r.small, locale.LongDate(now, screenLang()), 290-up, colDim)
-	if !under {
-		r.statusWord(s, 118)
-		return
-	}
-
-	line := 332
-	if weatherLine(s.weather) != "" {
-		r.clockWeather(s.weather, line)
-		line += 38
-	}
-	if len(s.timers) > 0 {
-		t := s.timers[0]
-		r.centered(r.body, fmt.Sprintf(tr("timer_left_s"), clockDuration(t.Left)), line, colTimer)
-		line += 34
-	}
-	// The next alarm, unless what still comes under it would then not fit the circle.
-	after := 0
-	for _, more := range []string{s.missed, s.slideshowTrouble} {
-		if more != "" {
-			after += 34
+	// The Muse keeps the clock company while the top of the face is free. An alert pill, a
+	// status word and the Call button all stand in that same band, and each of them is saying
+	// something, where the picture is only company — so any of them takes the band, and the
+	// Muse waits for a plainer moment. With the Muse up, it takes the face: a disc 266
+	// across in the middle, and the day stacked at the foot under it (clockFaceWithMuse).
+	// Without it — the band taken, or no picture synced — the face is as it has always been,
+	// the big time standing in the middle with nothing missing where the Muse would sit
+	// (clockFacePlain).
+	avatar := false
+	if len(s.alerts.Here) == 0 && !s.muted && !s.btPairing && !s.playing && !s.paused &&
+		!s.callButton && !s.menuOpen {
+		if disc, pace := r.clockAvatarDisc(now); disc != nil {
+			r.drawAvatarDisc(disc, clockAvatarDiscSize, clockAvatarDiscTop)
+			r.clockAnimWait = pace
+			avatar = true
 		}
 	}
-	if next := nightAlarmText(s.nextAlarm, now, screenLang()); next != "" && line+after <= dayAlarmFoot {
-		r.centered(r.fitted(false, dayAlarmMost, next, footRoom(line)), next, line, colDim)
-		line += 34
-	}
-	if s.missed != "" {
-		r.centered(r.small, s.missed, line, colTimer)
-		line += 34
-	}
-	if s.slideshowTrouble != "" {
-		r.centered(r.small, s.slideshowTrouble, line, colDim)
+	r.alertPill(s.alerts.Here, clockPillY)
+	if avatar {
+		r.clockFaceWithMuse(s)
+	} else {
+		// An add-on's card along the foot of the face: the time and the date move up clear of it, and the
+		// lines that go under the date (the weather, a timer, a missed call) wait under the card.
+		up, under := 0, true
+		if top := r.addonCardTop(s); top > 0 {
+			up, under = max(0, 290+14-top), false
+		}
+		r.timeLine(now, 240-up)
+		r.centered(r.small, locale.LongDate(now, screenLang()), 290-up, colDim)
+		if !under {
+			r.statusWord(s, 118)
+			return
+		}
+
+		line := 332
+		// The Call button (muse_call_spot.go) stands at the foot while Muse is online:
+		// the lines under the date give way when they would run into it (room).
+		callBtn := s.museOnline && !s.menuOpen && s.phase == "idle"
+		room := func() bool { return !callBtn || museClockButtonClear(line) }
+		if weatherLine(s.weather) != "" && room() {
+			r.clockWeather(s.weather, line)
+			line += 38
+		}
+		if len(s.timers) > 0 && room() {
+			t := s.timers[0]
+			r.centered(r.body, fmt.Sprintf(tr("timer_left_s"), clockDuration(t.Left)), line, colTimer)
+			line += 34
+		}
+		// The next alarm, unless what still comes under it would then not fit the circle.
+		after := 0
+		for _, more := range []string{s.missed, s.slideshowTrouble} {
+			if more != "" {
+				after += 34
+			}
+		}
+		if next := nightAlarmText(s.nextAlarm, now, screenLang()); next != "" && line+after <= dayAlarmFoot && room() {
+			r.centered(r.fitted(false, dayAlarmMost, next, footRoom(line)), next, line, colDim)
+			line += 34
+		}
+		if s.missed != "" && room() {
+			r.centered(r.small, s.missed, line, colTimer)
+			line += 34
+		}
+		if s.slideshowTrouble != "" && room() {
+			r.centered(r.small, s.slideshowTrouble, line, colDim)
+		}
+		if callBtn {
+			r.museCallButton()
+			r.museClockBtnDrawn = true
+		}
 	}
 	r.statusWord(s, 118)
 }
 
+// clockFaceWithMuse is the clock with the Muse up: the disc large in the middle of the
+// face, the Call badge on its lower edge while Muse is online, and the day stacked at
+// the foot — the weather, the time at 54, the date — each line inside the circle's width
+// at its height, the time and date low enough to stand clear of the disc.
+func (r *roundRenderer) clockFaceWithMuse(s roundScene) {
+	now := s.now
+	if weatherLine(s.weather) != "" {
+		r.clockWeather(s.weather, clockWeatherBase)
+	}
+	r.timeLineSized(now, clockTimeBase, r.clockSmall)
+	r.centeredInk(r.small, locale.ShortDate(now, screenLang()), clockDateBase, colDim)
+	// One line more stands under the date when it fits the circle there: a timer's count,
+	// a missed ring, word of slideshow trouble — the first of them that fits gets the
+	// place, and one that does not gives way, as the stack under the date once gave way
+	// to the Call button. A timer is on the rim either way.
+	foot, footCol := "", colTimer
+	switch {
+	case len(s.timers) > 0:
+		foot = "Timer " + clockDuration(s.timers[0].Left)
+	case s.missed != "":
+		foot = s.missed
+	case s.slideshowTrouble != "":
+		foot, footCol = s.slideshowTrouble, colDim
+	}
+	if foot != "" && r.width(r.body, foot) <= chord(clockFootBase-12)-56 {
+		r.centered(r.body, foot, clockFootBase, footCol)
+	}
+	// The Call badge on the disc's lower edge (muse_call_spot.go), drawn last so it
+	// stands over the picture it sits on.
+	if s.museOnline && !s.menuOpen && s.phase == "idle" {
+		r.museClockBadge()
+		r.museBadgeDrawn = true
+	}
+}
+
+// conversationWordsTop is where a conversation's words start: under its disc when the
+// Muse's picture is up, and higher without it.
+func conversationWordsTop(avatar bool) int {
+	if avatar {
+		return avatarWordsTop
+	}
+	return 150
+}
+
+// conversationWordsBottom is where a conversation's words must stop: above the Call
+// button when it is offered, and lower in the circle when it is not.
+func conversationWordsBottom(callBtn bool) int {
+	if callBtn {
+		return museCallButtonAt.y - museCallButtonAt.r - 8
+	}
+	return 446
+}
+
+// conversationFlowLines is a turn's words as one document (text_flow_spot.go): what was
+// heard, dim, and the answer under it, each broken at the circle's width at its own
+// height, standing from top.
+func (r *roundRenderer) conversationFlowLines(heard, reply string, top, bottom int) []flowLine {
+	var lines []flowLine
+	if heard != "" {
+		hs := r.wrapFlow(r.body, heard, top, bottom)
+		lines = append(lines, flowLines(r.body, colDim, hs)...)
+		top += len(hs) * flowLineH(r.body)
+	}
+	if reply != "" {
+		lines = append(lines, flowLines(r.body, colText, r.wrapFlow(r.body, reply, top, bottom))...)
+	}
+	return lines
+}
+
 func (r *roundRenderer) conversation(s roundScene) {
-	title, col := "", colText
-	switch s.phase {
-	case "listening":
-		title, col = tr("ui_listening"), colListening
-	case "thinking":
-		title, col = tr("ui_thinking"), colThinking
+	// The Call button (muse_call_spot.go): while an answer is arriving or stands on the face,
+	// and Muse is there to be called, the turn can be carried on as a call. It sits at the
+	// foot of the face, and the words stop above it.
+	callBtn := s.museOnline && (s.phase == "replying" || s.phase == "lingering")
+	// An answer's pictures (reply_images_spot.go) take the face while the answer is
+	// spoken or stands: the Muse's own picture and the words give way to them.
+	imageMode := s.replyPic != nil && (s.phase == "replying" || s.phase == "lingering")
+	avatar := false
+	if !imageMode {
+		if disc := r.turnAvatarDisc(s.phase, s.now); disc != nil {
+			// The Muse's picture over the words: the disc in the upper middle, the words beneath
+			// it (text_flow_spot.go).
+			r.drawAvatarDisc(disc, turnAvatarDiscSize, turnAvatarDiscTop)
+			avatar = true
+		}
 	}
-	y := 150
-	if title != "" {
-		r.centered(r.title, title, y, col)
-		y += 50
-	}
-	if s.heard != "" {
-		y = r.paragraph(r.body, s.heard, y, colDim, 3)
-		y += 12
-	}
+	top := conversationWordsTop(avatar)
+	bottom := conversationWordsBottom(callBtn)
 	if s.failed != "" {
-		if s.heard == "" {
+		// A failed turn (upstream): what was heard over the failure words, and
+		// no flow.
+		y := top
+		if s.heard != "" {
+			y = r.paragraph(r.body, s.heard, y, colDim, 3) + 12
+		} else {
 			y = 226 // alone on the face: in its middle
 		}
 		r.failedWords(s, y)
 		return
 	}
-	if s.reply != "" && (s.phase == "replying" || s.phase == "lingering") {
-		r.replyParagraph(r.body, s.reply, y, colText, 5, s.said)
+	switch s.phase {
+	case "listening", "thinking":
+		title, col := tr("ui_listening"), colListening
+		if s.phase == "thinking" {
+			title, col = tr("ui_thinking"), colThinking
+		}
+		r.centered(r.title, title, top, col)
+		gap := 50
+		if avatar {
+			gap = 44
+		}
+		if s.heard != "" {
+			lines := flowLines(r.body, colDim, r.wrapFlow(r.body, s.heard, top+gap, bottom))
+			win := flowWindow(lines, top+gap, bottom)
+			r.drawFlowPx(lines, r.flowOffsetPx(s, lines, win), top+gap, bottom)
+		}
+	case "replying", "lingering":
+		if imageMode {
+			r.replyImageFace(s)
+			if s.phase == "replying" && speechProgress(s.reply, s.now.Sub(s.replyAt)) < 1 {
+				// The pictures change with the voice: the frame loop keeps the
+				// active pace for them, as it does for a scroll.
+				r.wordsScrolling = true
+			}
+		} else if s.heard != "" || s.reply != "" {
+			lines := r.conversationFlowLines(s.heard, s.reply, top, bottom)
+			win := flowWindow(lines, top, bottom)
+			r.drawFlowPx(lines, r.flowOffsetPx(s, lines, win), top, bottom)
+		}
+	}
+	if callBtn {
+		r.museCallButton()
+		r.museBtnDrawn = true
 	}
 }
 
@@ -1000,6 +1261,26 @@ func (r *roundRenderer) centered(face font.Face, s string, baseline int, c color
 		return
 	}
 	r.text(face, s, center-r.width(face, s)/2, baseline, c)
+}
+
+// inkSpan is where a string's glyphs actually stand, measured from the point they are
+// drawn at. A face's advance counts the empty room some glyphs carry — a fullwidth
+// closing bracket's ink hugs the left of its cell, its advance the whole cell — so a
+// line centered by its advance can stand visibly off the middle.
+func inkSpan(face font.Face, s string) (lo, hi fixed.Int26_6) {
+	b, _ := font.BoundString(face, s)
+	return b.Min.X, b.Max.X
+}
+
+// centeredInk is centered with the ink, not the advance, on the middle of the panel.
+// The clock's date in Japanese — 12月25日（木） — stood some 7px left of center when
+// centered by advance, its closing bracket's empty room counted as if it were glyph.
+func (r *roundRenderer) centeredInk(face font.Face, s string, baseline int, c color.Color) {
+	if s == "" {
+		return
+	}
+	lo, hi := inkSpan(face, s)
+	r.text(face, s, center-((lo+hi)/2).Round(), baseline, c)
 }
 
 // paragraph wraps s to the width of the circle at each line's height and draws up to maxLines,

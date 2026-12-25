@@ -30,6 +30,12 @@ type State struct {
 	// that ends if nobody speaks: zero once somebody has. Empty for any other turn.
 	Longer string
 	Until  time.Time
+
+	// Images are the pictures the reply carries (images.go), in the order they are to
+	// stand while it is spoken, and Captions the words that go with each. The screen
+	// fetches and shows them; nothing here is spoken.
+	Images   []string
+	Captions []string
 }
 
 // Why a request failed, as far as the conversation can tell.

@@ -26,7 +26,27 @@ var (
 const (
 	turnWavePad  = 30
 	turnWordsTop = 318 // the first line of words' baseline
+
+	// turnWordsBottom is where a turn's words must stop, low in the circle.
+	turnWordsBottom = 446
 )
+
+// turnFlowLines is a turn's words as one document (text_flow_spot.go), standing from
+// top: what was heard, quoted and dim in the small face, and the answer under it in the
+// body face. It returns the lines and where they must stop.
+func (r *roundRenderer) turnFlowLines(heard, reply string, top int) ([]flowLine, int, int) {
+	var lines []flowLine
+	y := top
+	if heard != "" {
+		hs := r.wrapFlow(r.small, "“"+heard+"”", y, turnWordsBottom)
+		lines = append(lines, flowLines(r.small, colDim, hs)...)
+		y += len(hs) * flowLineH(r.small)
+	}
+	if reply != "" {
+		lines = append(lines, flowLines(r.body, colText, r.wrapFlow(r.body, reply, y, turnWordsBottom))...)
+	}
+	return lines, top, turnWordsBottom
+}
 
 // turnFace draws a turn with its picture.
 func (r *roundRenderer) turnFace(s roundScene) {
@@ -68,22 +88,27 @@ func (r *roundRenderer) turnFace(s roundScene) {
 		r.centered(r.body, tr("ui_thinking_turn"), y, colThinking)
 		y += 36
 	}
-	answer := s.reply != "" && (s.phase == "replying" || s.phase == "lingering")
-	if s.heard != "" {
-		lines := 2
-		if answer || s.failed != "" {
-			lines = 1
-		}
-		y = r.paragraph(r.small, "“"+s.heard+"”", y, colDim, lines)
-		y += 6
-	}
 	if s.failed != "" {
+		// A failed turn (upstream): what was heard over the failure words, drawn
+		// as paragraphs, and no flow.
+		if s.heard != "" {
+			y = r.paragraph(r.small, "“"+s.heard+"”", y, colDim, 1)
+			y += 6
+		}
 		r.failedWords(s, y)
 		return
 	}
+	answer := s.phase == "replying" || s.phase == "lingering"
+	heard, reply := s.heard, ""
 	if answer {
-		r.replyParagraph(r.body, s.reply, y, colText, 3, s.said)
+		reply = s.reply
 	}
+	if heard == "" && reply == "" {
+		return
+	}
+	lines, top, bottom := r.turnFlowLines(heard, reply, y)
+	win := flowWindow(lines, top, bottom)
+	r.drawFlowPx(lines, r.flowOffsetPx(s, lines, win), top, bottom)
 }
 
 // spotHeadingColor returns the Spot's heading color for phase, dimmed to nightRed at night.

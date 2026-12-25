@@ -940,7 +940,7 @@ func TestPressStart(t *testing.T) {
 // inkSpan is where, across r's middle third, pixels differ from the block's own ground (the pixel at the
 // same height just inside its rounded end and its outline): the first and last column with ink, -1 for
 // none.
-func inkSpan(img *image.RGBA, r image.Rectangle) (int, int) {
+func inkSpanPx(img *image.RGBA, r image.Rectangle) (int, int) {
 	first, last := -1, -1
 	inset := max(r.Dy()/6, 4)
 	for y := r.Min.Y + r.Dy()/3; y < r.Max.Y-r.Dy()/3; y++ {
@@ -994,7 +994,7 @@ func TestWidePressesCenterTheirLabels(t *testing.T) {
 			}
 			seen++
 			_, r := lay.at(i, nil, image.Point{})
-			first, last := inkSpan(img, r)
+			first, last := inkSpanPx(img, r)
 			if first < 0 {
 				t.Fatalf("%dx%d %s: nothing drawn in %v", sz.w, sz.h, box.tap, r)
 			}
