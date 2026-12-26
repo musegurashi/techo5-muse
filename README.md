@@ -1,3 +1,17 @@
+# techo5-muse
+
+A fork of [TECHO5](https://github.com/HuskerMinion/techo5) (at spot-v1.4.88) carrying the
+Muse gadget features ported from [hey-muse](https://github.com/wobsoriano/hey-muse): an
+Echo Spot (1st gen, `rook`) that converses with your own Muse — wake-word Q&A in Muse's
+own voice, a real-time voice call with barge-in, the official avatar on screen, image
+replies, and a Japanese locale — on TECHO5's current base, with its A/B slot updates.
+
+Both upstream projects are MIT licensed; this fork is MIT as well (see LICENSE). The port
+was developed and verified on a single Echo Spot in daily use. The sections below are the
+upstream README, kept as the reference for what TECHO5 itself does.
+
+---
+
 # Hey Muse
 
 <h3 align="center">Your Echo, rebuilt. Linux inside, Home Assistant in charge, no Amazon cloud.</h3>
