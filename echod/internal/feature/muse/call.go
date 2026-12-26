@@ -48,11 +48,13 @@ const (
 
 	// bargeRMS and bargeFrames are a barge-in: the microphone loud, at a talker's level rather
 	// than the room's, for this many 20 ms frames in a row while a reply is sounding. The levels
-	// are the ones lib/endpoint measured on real turns — a talker near the device around 1500,
-	// the room at 300 to 700 — so the threshold sits between them, clear of what the microphone's
-	// own echo cancellation leaves of the speaker.
-	bargeRMS    = 1000
-	bargeFrames = 3
+	// were first measured on the old base — a talker near the device around 1500, the room at
+	// 300 to 700 — but the ported base feeds the call the microphone leveler's gained audio, and
+	// re-measurement on it (2026-12-26) put the reply's own echo at peaks of 1200 to 1700 and a
+	// talker at 6100: at the old threshold the echo cut replies off mid-sentence. The threshold
+	// now sits between the echo's ceiling and the talker, with a frame more of patience.
+	bargeRMS    = 2500
+	bargeFrames = 4
 	// bargeCooldown is how long after one barge-in before another can fire: the talker who
 	// interrupted carries on talking, and a second cancel for the same breath is noise.
 	bargeCooldown = time.Second

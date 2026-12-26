@@ -12,7 +12,7 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/media"
 	"github.com/HuskerMinion/techo5/echod/internal/hardware/mic"
-	"github.com/HuskerMinion/techo5/echod/internal/lib/endpoint"
+
 	"github.com/HuskerMinion/techo5/echod/internal/lib/muse"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/speech"
@@ -124,7 +124,11 @@ func (m *viaMuse) answer(ctx context.Context, pcm []byte) {
 	}
 
 	start := time.Now()
-	wav := wavFile(media.Normalize(endpoint.Trim(samplesOf(pcm))))
+	// The utterance goes up whole, only levelled: endpoint.Trim's peak-relative cut throws the
+	// speech away when the wake chime's echo sits in the buffer louder than the talker (it did
+	// once the base's leveler began feeding the turn gained audio), leaving Muse a half-second
+	// of tone to transcribe. Muse takes the whole utterance, chime and all, without trouble.
+	wav := wavFile(media.Normalize(samplesOf(pcm)))
 	var heardAt, repliedAt, firstAudioAt time.Duration
 	var spoken bool
 	var speechErr error

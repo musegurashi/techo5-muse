@@ -860,6 +860,11 @@ func (d *Display) changed(s voice.State) {
 		if newTurn && d.addon.answer {
 			d.addon.voiced = false
 		}
+		// The same for the weather face an answer put up: a new turn takes the screen, or the
+		// talker watches the forecast while the answer to their next question is spoken.
+		if newTurn && d.menuOpen && d.menuMode == modeWeather {
+			d.closeMenu()
+		}
 	}
 	if newTurn || s.Failed != "" {
 		// A request that failed is said whatever was put away before it: it is a new thing to say.

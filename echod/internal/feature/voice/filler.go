@@ -21,8 +21,15 @@ import (
 // (earcon.go) is all the turn gets, and no voice but Muse's is ever borrowed for it.
 
 // fillerDelay is how long a wait runs before the filler is said. A variable, so a test
-// can run the wait in milliseconds.
-var fillerDelay = 3 * time.Second
+// can run the wait in milliseconds. The value is set from measured turns (2026-12-26):
+// an answer's text lands at two seconds at the very earliest, three and a half at the
+// median, and its voice a second or so after that, so a filler said at three seconds
+// landed a breath before the answer it was filling for, and one at one second fired on
+// nearly every turn, crowding even a "what time is it". At four seconds the watch's own
+// condition does the real work: speaking is set the moment the answer settles, so the
+// filler is said only on a turn whose answer has not even arrived by then — the slow
+// four in ten — and on those the voice is still seconds away when the filler ends.
+var fillerDelay = 4 * time.Second
 
 // armFiller starts the filler watch for a Muse turn and returns its stop. The watch
 // is stopped when the asking is over; speaking, which the turn sets the moment its
