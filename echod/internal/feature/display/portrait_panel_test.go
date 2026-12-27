@@ -630,9 +630,6 @@ func TestATurnedTabletIsSizedAgainAtTheNextFrame(t *testing.T) {
 	if !panelWide.Load() || !d.wide {
 		t.Error("turned on end, the tablet stopped being a wide screen: that goes by its landscape size")
 	}
-	if d.logo == nil {
-		t.Error("no splash for the new size")
-	}
 	aim(t, d, &s)
 	d.r.draw(s)
 	if err := dev.Present(); err != nil {

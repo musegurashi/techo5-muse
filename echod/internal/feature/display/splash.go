@@ -5,16 +5,15 @@ package display
 import (
 	"image"
 	"image/color"
-	"image/draw"
 	"math"
 	"time"
 
-	xdraw "golang.org/x/image/draw"
+	"golang.org/x/image/font"
 
 	"github.com/HuskerMinion/techo5/echod/internal/config"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/hastate"
 	"github.com/HuskerMinion/techo5/echod/internal/feature/voice"
-	"github.com/HuskerMinion/techo5/echod/internal/layout"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/avatar"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/wifi"
 )
 
@@ -113,34 +112,24 @@ func splashGivesWay(elapsed time.Duration, here, ringing, wifi, access, refused,
 	return false, ""
 }
 
-// splashInProportion is whether the mark is drawn in proportion to the panel (splashScale): on the
-// Skylight. A variable, which a board of this build sets.
-var splashInProportion = layout.Skylight
-
 var (
 	// navy is the mark's own background, so it sits on the screen without a rectangle.
 	navy = color.RGBA{28, 31, 36, 255}
 	teal = color.RGBA{20, 147, 180, 255}
 )
 
-// splashScale is how large the mark is drawn on a panel w wide. The Shows keep logoScale: their
-// bootloaders paint the mark at that size, and the splash has to take over without a jump. The
-// Skylight's panel is twice the Show 5's width, and its kernel paints the mark scaled the same way
-// (logoScale × 2, centered on navy), so there it is drawn in proportion, and so it is on a board that
-// says so (splashInProportion): one where nothing paints the mark before the daemon.
-func splashScale(w int) float64 {
-	if splashInProportion() {
-		return logoScale * float64(w) / drawnFor
-	}
-	return logoScale
-}
-
-// splash is the mark, scaled once, and where its arcs are centered on the canvas.
+// splash is where the mark sits on this screen: the character, if there is one to draw, the name's
+// baseline, where the arcs leave from, and the first row under it all.
 type splash struct {
-	img    *image.RGBA
-	at     image.Point // top-left on the canvas
-	cx, cy float64     // arc center on the canvas
-	k      float64     // how much larger than on a Show the mark is drawn: the arcs grow with it
+	set      *avatar.Set // nil when the name stands alone
+	face     font.Face   // the name's: large alone, smaller under the character
+	at       image.Point // the character's top left corner
+	scale    int
+	nameX    int
+	baseline int
+	cx, cy   float64 // arc center
+	from     float64 // how far from the center the arcs start
+	below    int
 }
 
 // splashPlace lays the mark out, centered: the name alone, or the character with the name under it.
@@ -149,17 +138,10 @@ func (r *renderer) splashPlace(set *avatar.Set) splash {
 	if set == nil || !avatarOn() {
 		s.face = r.big
 	}
-	scale := splashScale(w)
-	sw := int(float64(src.Bounds().Dx()) * scale)
-	sh := int(float64(src.Bounds().Dy()) * scale)
-	img := image.NewRGBA(image.Rect(0, 0, sw, sh))
-	xdraw.CatmullRom.Scale(img, img.Bounds(), src, src.Bounds(), draw.Src, nil)
-	at := image.Pt((w-sw)/2, (h-sh)/2)
-	return &splash{
-		img: img, at: at,
-		cx: float64(at.X) + arcCenterX*scale,
-		cy: float64(at.Y) + arcCenterY*scale,
-		k:  scale / logoScale,
+	m := s.face.Metrics()
+	rise, drop := m.CapHeight.Round(), m.Descent.Round()
+	if rise <= 0 {
+		rise = m.Ascent.Round()
 	}
 	wide := r.width(s.face, markHey+markMuse)
 	s.nameX = (r.w - wide) / 2
@@ -181,13 +163,10 @@ func (r *renderer) splashPlace(set *avatar.Set) splash {
 	return s
 }
 
-// draw paints the splash for the moment t into the elapsed animation.
-func (r *renderer) drawSplash(s *splash, elapsed time.Duration) {
+// drawSplash paints the splash as it stands elapsed into its animation.
+func (r *renderer) drawSplash(set *avatar.Set, now time.Time, elapsed time.Duration) {
 	fillCanvas(r.dst, navy)
-	if s == nil {
-		r.text(r.title, "TECHO5", (r.w-r.width(r.title, "TECHO5"))/2, r.h/2, amber)
-		return
-	}
+	s := r.splashPlace(set)
 	r.arcs(s, elapsed)
 	if s.set != nil {
 		s.set.Draw(r.dst, s.at, s.scale, avatar.Idle, r.av.Frame(s.set.Manifest, avatar.Idle, now))
@@ -211,7 +190,7 @@ func (r *renderer) drawSplash(s *splash, elapsed time.Duration) {
 // Not said from the first frame: a device that is adopted already reaches Home Assistant in a couple
 // of seconds, and telling that owner to go and do something they did not need to do would be worse
 // than saying nothing.
-func (r *renderer) splashWaiting(s *splash) {
+func (r *renderer) splashWaiting(s splash) {
 	// The path is Home Assistant's own menu, which follows Home Assistant's language, not the screen's.
 	where := "Settings > Devices & services > ESPHome"
 	what := tr("ui_waiting_for_home_assistant")
@@ -219,11 +198,10 @@ func (r *renderer) splashWaiting(s *splash) {
 		// Where Muse answers there is no Home Assistant to wait for.
 		what, where = "Waiting for Muse", "Pair it in the Muse app if this stays"
 	}
-	// Below the mark, which reaches within about seventy pixels of the bottom on this panel: the two
-	// lines go in what is left rather than over the wordmark. If a panel ever leaves less room than
-	// they need, they sit on the bottom edge instead of climbing onto the mark.
+	// Under the mark, in what room is left. If a panel leaves less than the two lines need, they sit
+	// on the bottom edge instead of climbing onto the name.
 	gap, lead := r.s(26), r.s(32)
-	y := s.at.Y + s.img.Bounds().Dy() + gap
+	y := s.below + gap
 	if bottom := r.h - r.s(6); y+lead > bottom {
 		y = bottom - lead
 	}
@@ -239,14 +217,14 @@ func (r *renderer) arcs(s splash, elapsed time.Duration) {
 	var fades [arcCount]float64
 	for i := range arcCount {
 		p := math.Mod(phase+float64(i)/arcCount, 1)
-		radii[i] = (arcFrom + p*(arcTo-arcFrom)) * s.k
+		radii[i] = s.from + p*arcReach
 		fades[i] = (1 - p) * (1 - p) // brighter near the mark, gone at the edge
 	}
-	to, width := arcTo*s.k, arcWidth*s.k
-	x0 := max(int(s.cx-to-width), 0)
-	x1 := min(int(s.cx+to+width), r.w-1)
-	y0 := max(int(s.cy-to*math.Sin(arcSpread)-width), 0)
-	y1 := min(int(s.cy+to*math.Sin(arcSpread)+width), r.h-1)
+	reach := s.from + arcReach
+	x0 := max(int(s.cx-reach-arcWidth), 0)
+	x1 := min(int(s.cx+reach+arcWidth), r.w-1)
+	y0 := max(int(s.cy-reach*math.Sin(arcSpread)-arcWidth), 0)
+	y1 := min(int(s.cy+reach*math.Sin(arcSpread)+arcWidth), r.h-1)
 	pix := r.dst.Pix
 	for y := y0; y <= y1; y++ {
 		dy := float64(y) - s.cy
@@ -258,10 +236,10 @@ func (r *renderer) arcs(s splash, elapsed time.Duration) {
 			d := math.Hypot(dx, dy)
 			for i := range arcCount {
 				w := math.Abs(d - radii[i])
-				if w > width {
+				if w > arcWidth {
 					continue
 				}
-				a := (1 - w/width) * fades[i]
+				a := (1 - w/arcWidth) * fades[i]
 				// soften the cone edges
 				edge := 1 - math.Abs(dy)/(math.Abs(dx)*math.Tan(arcSpread)+1e-9)
 				a *= math.Min(edge*4, 1)

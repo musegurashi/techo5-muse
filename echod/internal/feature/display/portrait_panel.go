@@ -145,7 +145,6 @@ func (d *Display) resized() {
 	if d.glowLevel != nil {
 		d.glowLevel.Set(float32(d.glowSetting()))
 	}
-	d.logo = newSplash(w, h)
 	fw, fh := dev.FrameSize()
 	video.Get().UseScreen(video.Screen{W: w, H: h, Rotated: dev.Rotated(), PixFmt: dev.PixFmt()}, fw, fh)
 	// Nothing drawn for the old shape is kept as drawn.

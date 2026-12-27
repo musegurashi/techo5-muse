@@ -328,7 +328,6 @@ type Display struct {
 	// tried is the splash having asked Home Assistant once whether it takes the device's token, so a
 	// refused one ends the splash at once rather than after unreachableWait (#706).
 	tried bool
-	logo  *splash
 
 	// sheet is the settings sheet being shown; restartArm is the first of the two taps Restart wants.
 	sheet      bool
@@ -3215,7 +3214,6 @@ func (d *Display) Start(context.Context) error {
 	if d.glowLevel != nil {
 		d.glowLevel.Set(float32(d.glowSetting()))
 	}
-	d.logo = newSplash(w, h)
 	d.avatar = loadAvatar()
 	fw, fh := dev.FrameSize()
 	video.Get().UseScreen(video.Screen{W: w, H: h, Rotated: dev.Rotated(), PixFmt: dev.PixFmt()}, fw, fh)
@@ -3565,7 +3563,7 @@ func (d *Display) frame() (next time.Duration) {
 	d.mu.Unlock()
 	if booting {
 		d.styleCycle.pause()
-		d.r.drawSplash(d.logo, now.Sub(started))
+		d.r.drawSplash(d.avatar, now, now.Sub(started))
 		if err := d.dev.Present(); err != nil {
 			slog.Warn("presenting the frame failed", "err", err)
 		}
