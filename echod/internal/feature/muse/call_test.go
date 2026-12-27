@@ -151,8 +151,9 @@ func newCallRig(t *testing.T, muted bool) *callRig {
 }
 
 // feed sends n microphone frames of a constant level, at the microphone's own pace.
-func (r *callRig) feed(t *testing.T, n int, level int16) {
-	t.Helper()
+// It returns an error rather than failing the test itself, so it can run in a
+// goroutine: a goroutine cannot call t.Fatal (go vet's testinggoroutine check).
+func (r *callRig) feed(n int, level int16) error {
 	frame := make([]int16, 320)
 	for i := range frame {
 		frame[i] = level
@@ -161,10 +162,26 @@ func (r *callRig) feed(t *testing.T, n int, level int16) {
 		select {
 		case r.mic.ch <- frame:
 		case <-time.After(2 * time.Second):
-			t.Fatal("microphone frames not taken")
+			return errors.New("microphone frames not taken")
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	return nil
+}
+
+// feedNow is feed for the test's own goroutine, where a stall fails the test.
+func (r *callRig) feedNow(t *testing.T, n int, level int16) {
+	t.Helper()
+	if err := r.feed(n, level); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// feedBG feeds in the background while the test body watches something else. A
+// stall cannot fail the test from here; it surfaces as the body's own waitFor
+// timing out, since nothing it waits for can arrive without the frames.
+func (r *callRig) feedBG(n int, level int16) {
+	go func() { _ = r.feed(n, level) }()
 }
 
 // feedUntil feeds frames until cond holds or the deadline passes.
@@ -200,7 +217,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 
 func TestCallSendsMicFrames(t *testing.T) {
 	rig := newCallRig(t, false)
-	go rig.feed(t, 25, 2000)
+	rig.feedBG(25, 2000)
 	waitFor(t, "frames sent", func() bool { return rig.vc.sent() >= 3 })
 
 	rig.vc.mu.Lock()
@@ -234,7 +251,7 @@ func TestCallGateHoldsMicDuringReply(t *testing.T) {
 	rig := newCallRig(t, false)
 	rig.out.holdFor = 600 * time.Millisecond
 
-	go rig.feed(t, 10, 2000)
+	rig.feedBG(10, 2000)
 	waitFor(t, "baseline frames sent", func() bool { return rig.vc.sent() >= 2 })
 
 	// Muse speaks: a loud piece of reply audio. The gate shuts for as long as it sounds,
@@ -245,7 +262,7 @@ func TestCallGateHoldsMicDuringReply(t *testing.T) {
 		return w >= 1
 	})
 	sentAtGate := rig.vc.sent()
-	rig.feed(t, 15, 2000) // 300 ms of talk while gated
+	rig.feedNow(t, 15, 2000) // 300 ms of talk while gated
 	if got := rig.vc.sent(); got != sentAtGate {
 		t.Fatalf("sent %d frames while gated, want none past %d", got, sentAtGate)
 	}
@@ -317,7 +334,7 @@ func TestCallBargeInSendsTheInterruption(t *testing.T) {
 	// The interruption: eight loud frames — 160 ms of speech over the reply — and
 	// then quiet. Nothing more is said; if the interruption itself is not sent,
 	// nothing can be answered.
-	rig.feed(t, 8, 8000)
+	rig.feedNow(t, 8, 8000)
 	rig.feedUntil(t, 0, func() bool {
 		cancels, _ := rig.vc.counts()
 		return cancels >= 1
@@ -388,12 +405,12 @@ func TestCallSessionStopEnds(t *testing.T) {
 
 func TestCallInputHold(t *testing.T) {
 	rig := newCallRig(t, false)
-	go rig.feed(t, 10, 2000)
+	rig.feedBG(10, 2000)
 	waitFor(t, "baseline frames sent", func() bool { return rig.vc.sent() >= 2 })
 
 	rig.on(muse.InputHold{Held: true})
 	sentAtHold := rig.vc.sent()
-	rig.feed(t, 15, 2000)
+	rig.feedNow(t, 15, 2000)
 	if got := rig.vc.sent(); got != sentAtHold {
 		t.Fatalf("sent %d frames while held, want none past %d", got, sentAtHold)
 	}
@@ -404,7 +421,7 @@ func TestCallInputHold(t *testing.T) {
 
 func TestCallMutedSendsSilence(t *testing.T) {
 	rig := newCallRig(t, true)
-	go rig.feed(t, 10, 8000)
+	rig.feedBG(10, 8000)
 	waitFor(t, "a frame sent", func() bool { return rig.vc.sent() >= 1 })
 	rig.vc.mu.Lock()
 	defer rig.vc.mu.Unlock()
@@ -420,7 +437,7 @@ func TestCallAppendFailureEndsCall(t *testing.T) {
 	rig.vc.mu.Lock()
 	rig.vc.appendErr = errors.New("the wire is down")
 	rig.vc.mu.Unlock()
-	go rig.feed(t, 10, 2000)
+	rig.feedBG(10, 2000)
 	select {
 	case <-rig.call.Done():
 	case <-time.After(3 * time.Second):
